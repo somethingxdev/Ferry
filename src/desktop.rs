@@ -270,6 +270,7 @@ impl Tray {
     }
 }
 
+#[derive(Clone, Copy)]
 pub enum Alert {
     Due(u64),
     Failed,
@@ -342,14 +343,18 @@ fn windows_accepts_notification() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 pub fn alert(app: &App, alert: Alert) {
-    let ru = app.vault.retrieve("language").ok().flatten().as_deref() == Some("ru");
-    #[cfg(windows)]
-    let failed = toast(ID, &toast_xml(alert, ru)).is_err();
-    #[cfg(target_os = "macos")]
-    let failed = !mac::notify(&alert_text(alert, ru));
-    if failed {
-        let _ = app.events.send(Event::NotificationError);
-    }
+    let vault = app.vault.clone();
+    let events = app.events.clone();
+    tokio::task::spawn_blocking(move || {
+        let ru = vault.retrieve("language").ok().flatten().as_deref() == Some("ru");
+        #[cfg(windows)]
+        let failed = toast(ID, &toast_xml(alert, ru)).is_err();
+        #[cfg(target_os = "macos")]
+        let failed = !mac::notify(&alert_text(alert, ru));
+        if failed {
+            let _ = events.send(Event::NotificationError);
+        }
+    });
 }
 
 pub fn renewal_cutoff(now: u64, hours: u64) -> u64 {

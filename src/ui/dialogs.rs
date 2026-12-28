@@ -136,6 +136,84 @@ impl Ferry {
         self.code.update(cx, |field, cx| field.focus(w, cx));
     }
 
+    pub(super) fn answer_reauth(
+        &mut self,
+        submit: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let value = if submit {
+            let pass = self.reauth_password.read(cx).value().to_string();
+            if pass.is_empty() {
+                return false;
+            }
+            Some(zeroize::Zeroizing::new(pass))
+        } else {
+            None
+        };
+        self.reauth_password
+            .update(cx, |field, cx| field.set_value("", w, cx));
+        if let Some(reply) = self.reauth.take() {
+            let _ = reply.send(value);
+        }
+        true
+    }
+
+    pub(super) fn reauth_dialog(&mut self, email: &str, w: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.entity();
+        let password = self.reauth_password.clone();
+        let title = self.t("Sign in again", "Войдите повторно");
+        let text = if self.ru {
+            format!("Сессия Apple ID ({email}) истекла. Введите пароль для продолжения.")
+        } else {
+            format!("Your Apple ID session ({email}) expired. Enter your password to continue.")
+        };
+        let cancel = self.t("Cancel", "Отмена");
+        let ok = self.t("Sign in", "Войти");
+        w.open_dialog(cx, move |dialog, _, cx| {
+            let send = view.clone();
+            let abort = view.clone();
+            panel(dialog, title)
+                .w(px(430.))
+                .overlay_closable(false)
+                .child(
+                    body(cx)
+                        .pt_1()
+                        .child(text.clone())
+                        .child(Input::new(&password).aria_label(text.clone())),
+                )
+                .on_ok({
+                    let view = view.clone();
+                    move |_, w, cx| view.update(cx, |v, cx| v.answer_reauth(true, w, cx))
+                })
+                .footer(
+                    row()
+                        .justify_end()
+                        .child(
+                            Button::new("cancel")
+                                .label(cancel)
+                                .on_click(move |_, w, cx| {
+                                    abort.update(cx, |v, cx| v.answer_reauth(false, w, cx));
+                                    w.close_dialog(cx);
+                                }),
+                        )
+                        .child(Button::new("signin").label(ok).primary().on_click(
+                            move |_, w, cx| {
+                                if send.update(cx, |v, cx| v.answer_reauth(true, w, cx)) {
+                                    w.close_dialog(cx);
+                                }
+                            },
+                        )),
+                )
+                .on_cancel({
+                    let view = view.clone();
+                    move |_, w, cx| view.update(cx, |v, cx| v.answer_reauth(false, w, cx))
+                })
+        });
+        self.reauth_password
+            .update(cx, |field, cx| field.focus(w, cx));
+    }
+
     pub(super) fn devices_dialog(&self, w: &mut Window, cx: &mut Context<Self>) {
         let view = cx.entity();
         let title = self.t("Choose iPhone", "Выберите iPhone");
@@ -269,8 +347,8 @@ impl Ferry {
             let erase=view.clone();
             panel(dialog,t("Privacy & data","Данные и доступ"))
                 .child(body(cx)
-                .child(t("Apple receives sign-in data, your device name and ID, and app registration details. Ferry signs the IPA on this PC and never saves your password.",
-                    "Apple получает данные входа, имя и идентификатор устройства, сведения о приложении для регистрации. Ferry подписывает IPA на ПК и не сохраняет пароль."))
+                .child(t("Apple receives sign-in data, your device name and ID, and app registration details. Ferry signs the IPA on this computer and never saves your password.",
+                    "Apple получает данные входа, имя и идентификатор устройства, сведения о приложении для регистрации. Ferry подписывает IPA на этом компьютере и не сохраняет пароль."))
                 .child(if cfg!(target_os="macos") {t("A key in Keychain protects your signing key, Anisette data, history and settings. Auto-renew also saves your Apple ID and developer token.","Ключ в Связке ключей защищает ключ подписи, данные Anisette, историю и настройки. Автопродление также сохраняет Apple ID и токен разработчика.")} else {t("Windows DPAPI protects your signing key, local Anisette data, history and settings. Auto-renew also saves your Apple ID and developer token. Programs running as you can read this data.",
                     "Windows DPAPI защищает ключ подписи, данные локального Anisette, историю и настройки. Автопродление также сохраняет Apple ID и токен. Программы с вашими правами могут прочитать эти данные.")})
                 .child(t("Ferry checks apps and profiles on your iPhone. Renewal needs the original IPA and USB or Wi-Fi. Closing the window keeps Ferry running. Choose Quit from the Ferry icon to stop it.",

@@ -66,6 +66,11 @@ impl Vault {
 }
 
 #[cfg(target_os = "macos")]
+static KEYS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, zeroize::Zeroizing<Vec<u8>>>>,
+> = std::sync::LazyLock::new(Default::default);
+
+#[cfg(target_os = "macos")]
 impl Vault {
     fn server(&self) -> String {
         let root = if self.0.ends_with("adi-macos") {
@@ -82,30 +87,33 @@ impl Vault {
 
     pub fn remove_key(&self) -> io::Result<()> {
         use gpui_platform_apple::keychain;
-        if keychain::read_credentials(&self.server())
+        let server = self.server();
+        let mut keys = KEYS.lock().unwrap_or_else(|e| e.into_inner());
+        keys.remove(&server);
+        if keychain::read_credentials(&server)
             .map_err(io::Error::other)?
             .is_some()
         {
-            keychain::delete_credentials(&self.server()).map_err(io::Error::other)?;
+            keychain::delete_credentials(&server).map_err(io::Error::other)?;
         }
         Ok(())
     }
 
-    fn protect(&self, key: &str, input: &[u8], encrypt: bool) -> io::Result<Vec<u8>> {
+    fn secret(&self, create: bool) -> io::Result<zeroize::Zeroizing<Vec<u8>>> {
         use gpui_platform_apple::keychain;
-        use ring::{
-            aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey},
-            rand::{SecureRandom, SystemRandom},
-        };
+        use ring::rand::{SecureRandom, SystemRandom};
         use zeroize::Zeroizing;
         let server = self.server();
-        let rng = SystemRandom::new();
+        let mut keys = KEYS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(secret) = keys.get(&server).cloned() {
+            return Ok(secret);
+        }
         let invalid = |_| io::Error::from(io::ErrorKind::InvalidData);
         let read = || keychain::read_credentials(&server).map_err(io::Error::other);
         let mut item = read()?;
-        if item.is_none() && encrypt {
+        if item.is_none() && create {
             let mut secret = Zeroizing::new([0u8; 32]);
-            rng.fill(&mut *secret).map_err(invalid)?;
+            SystemRandom::new().fill(&mut *secret).map_err(invalid)?;
             keychain::write_credentials_if_not_exists(&server, "Ferry", &*secret)
                 .map_err(io::Error::other)?;
             item = read()?;
@@ -115,12 +123,23 @@ impl Vault {
         if account != "Ferry" {
             return Err(io::ErrorKind::InvalidData.into());
         }
+        keys.insert(server, secret.clone());
+        Ok(secret)
+    }
+
+    fn protect(&self, key: &str, input: &[u8], encrypt: bool) -> io::Result<Vec<u8>> {
+        use ring::{
+            aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey},
+            rand::{SecureRandom, SystemRandom},
+        };
+        let invalid = |_| io::Error::from(io::ErrorKind::InvalidData);
+        let secret = self.secret(encrypt)?;
         let cipher = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &secret).map_err(invalid)?);
         let file = self.file(key);
         let aad = Aad::from(file.as_os_str().as_encoded_bytes());
         if encrypt {
             let mut nonce = [0; 12];
-            rng.fill(&mut nonce).map_err(invalid)?;
+            SystemRandom::new().fill(&mut nonce).map_err(invalid)?;
             let mut data = input.to_vec();
             cipher
                 .seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), aad, &mut data)

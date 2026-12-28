@@ -29,12 +29,14 @@ pub enum Event {
     Hide,
     Quit,
     Tick,
+    Loaded(ResultUi<String>, ResultUi<u64>),
     DevicesChanged,
     Scanned(ResultUi<Vec<Device>>, bool),
     History(String, u64, ResultUi<Vec<Row>>),
     Picked(Option<PathBuf>),
     Wifi(ResultUi<()>),
     Verify(oneshot::Sender<String>),
+    Reauth(String, oneshot::Sender<Option<zeroize::Zeroizing<String>>>),
     DownloadCoreAdi(oneshot::Sender<()>),
     Stage(String),
     Batch(usize, String),
@@ -53,6 +55,7 @@ enum Action {
 struct Ferry {
     core: Arc<Core>,
     tray: desktop::Tray,
+    loaded: bool,
     hidden: bool,
     ru: bool,
     phones: Vec<Device>,
@@ -70,7 +73,9 @@ struct Ferry {
     email: Entity<InputState>,
     password: Entity<InputState>,
     code: Entity<InputState>,
+    reauth_password: Entity<InputState>,
     reply: Option<oneshot::Sender<String>>,
+    reauth: Option<oneshot::Sender<Option<zeroize::Zeroizing<String>>>>,
     download: Option<oneshot::Sender<()>>,
     auto: bool,
     manual: bool,
@@ -159,6 +164,12 @@ pub fn launch(core: Arc<Core>, mut rx: mpsc::UnboundedReceiver<Event>, hidden: b
                         }
                     }
                 });
+                let core = view.core.clone();
+                tokio::task::spawn_blocking(move || {
+                    let lang = crate::language(&core, None);
+                    let hours = core.renewal_hours();
+                    let _ = core.events.send(Event::Loaded(lang, hours));
+                });
                 view.scan(true);
                 view
             })
@@ -213,13 +224,10 @@ impl Ferry {
         theme(w, cx);
         cx.observe_window_appearance(w, |_, w, cx| theme(w, cx))
             .detach();
-        let lang = crate::language(&core, None);
-        let ru = lang.as_deref() == Ok("ru");
-        let hours = core.renewal_hours();
-        let load_error = lang.err().or(hours.err());
-        tray.localize(ru);
+        tray.localize(false);
         let password = cx.new(|cx| InputState::new(w, cx).masked(true));
         let code = cx.new(|cx| InputState::new(w, cx).validate(|s, _| valid_code(s)));
+        let reauth_password = cx.new(|cx| InputState::new(w, cx).masked(true));
         cx.subscribe_in(&password, w, |this, _, e: &InputEvent, w, cx| {
             if matches!(e, InputEvent::PressEnter { .. }) {
                 this.start(Action::Install, w, cx);
@@ -232,11 +240,18 @@ impl Ferry {
             }
         })
         .detach();
+        cx.subscribe_in(&reauth_password, w, |this, _, e: &InputEvent, w, cx| {
+            if matches!(e, InputEvent::PressEnter { .. }) && this.answer_reauth(true, w, cx) {
+                w.close_dialog(cx);
+            }
+        })
+        .detach();
         Self {
             core,
             tray,
+            loaded: false,
             hidden,
-            ru,
+            ru: false,
             phones: vec![],
             selected: None,
             connection: "",
@@ -252,18 +267,20 @@ impl Ferry {
             email: cx.new(|cx| InputState::new(w, cx)),
             password,
             code,
+            reauth_password,
             reply: None,
+            reauth: None,
             download: None,
             auto: false,
             manual: false,
             background: None,
             batch: String::new(),
-            error: load_error.is_some(),
-            status: translate(load_error.unwrap_or_default(), ru),
+            error: false,
+            status: String::new(),
             notification_error: false,
             startup: Ok(false),
-            renewal_hours: hours.ok(),
-            renewal_error: hours.err(),
+            renewal_hours: None,
+            renewal_error: None,
             wifi: String::new(),
             checking: false,
             boat: Arc::new(Image::from_bytes(
@@ -371,6 +388,7 @@ impl Ferry {
                 self.download.take();
                 self.clear_password(w, cx);
                 self.answer(false, w, cx);
+                self.answer_reauth(false, w, cx);
                 w.close_all_dialogs(cx);
                 desktop::visible(w, false, cx);
             }
@@ -386,6 +404,18 @@ impl Ferry {
                     return;
                 }
                 self.scan(false);
+            }
+            Event::Loaded(lang, hours) => {
+                self.loaded = true;
+                self.ru = lang.as_deref() == Ok("ru");
+                self.tray.localize(self.ru);
+                self.renewal_hours = hours.ok();
+                self.renewal_error = hours.err();
+                if let Some(error) = lang.err().or(self.renewal_error)
+                    && self.status.is_empty()
+                {
+                    self.fail(error);
+                }
             }
             Event::DevicesChanged => self.scan(true),
             Event::Scanned(result, force) => {
@@ -439,6 +469,12 @@ impl Ferry {
                 self.reply = Some(reply);
                 self.verify_dialog(w, cx);
             }
+            Event::Reauth(email, reply) => {
+                self.hidden = false;
+                desktop::visible(w, true, cx);
+                self.reauth = Some(reply);
+                self.reauth_dialog(&email, w, cx);
+            }
             Event::DownloadCoreAdi(reply) => {
                 if self.manual
                     && self.background.is_none()
@@ -468,6 +504,10 @@ impl Ferry {
                 self.manual = false;
                 if self.reply.is_some() {
                     self.answer(false, w, cx);
+                    w.close_dialog(cx);
+                }
+                if self.reauth.is_some() {
+                    self.answer_reauth(false, w, cx);
                     w.close_dialog(cx);
                 }
                 match result {
@@ -718,7 +758,7 @@ impl Render for Ferry {
                         Button::new("language")
                             .ghost()
                             .label(t("RU", "EN"))
-                            .disabled(busy)
+                            .disabled(busy || !self.loaded)
                             .on_click(cx.listener(|v, _, _, cx| {
                                 let locale = v.t("ru", "en");
                                 match crate::language(&v.core, Some(locale.into())) {
@@ -736,7 +776,7 @@ impl Render for Ferry {
                         Button::new("privacy")
                             .ghost()
                             .label(t("Privacy", "Данные"))
-                            .disabled(busy)
+                            .disabled(busy || !self.loaded)
                             .on_click(cx.listener(|v, _, w, cx| v.privacy_dialog(w, cx))),
                     )
                     .child(
@@ -745,7 +785,7 @@ impl Render for Ferry {
                             .icon(IconName::Settings)
                             .accessibility_label(settings)
                             .tooltip(settings)
-                            .disabled(busy)
+                            .disabled(busy || !self.loaded)
                             .on_click(cx.listener(|v, _, w, cx| v.settings_dialog(w, cx))),
                     ),
             );
@@ -848,8 +888,8 @@ impl Render for Ferry {
                                 .line_height(px(18.))
                                 .text_color(muted)
                                 .child(t(
-                                    "Saves your Apple ID and developer token on this PC.",
-                                    "Сохранит Apple ID и токен разработчика на ПК.",
+                                    "Saves your Apple ID and developer token on this computer.",
+                                    "Сохранит Apple ID и токен разработчика на этом компьютере.",
                                 )),
                         )
                     }),

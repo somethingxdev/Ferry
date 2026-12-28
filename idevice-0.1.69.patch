@@ -1,0 +1,261 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -109,6 +109,11 @@
+         };
+ 
+         let (port, ssl) = lockdown.start_service(Self::service_name()).await?;
++        if !ssl && provider.require_service_tls() {
++            return Err(IdeviceError::UnexpectedResponse(
++                "Wi-Fi service requires TLS".into(),
++            ));
++        }
+ 
+         let mut idevice = provider.connect(port).await?;
+         if ssl {
+@@ -196,6 +201,10 @@
+                         "Multiple crypto backends selected; using ring (priority ring > aws-lc > rustcrypto)"
+                     );
+                     debug!("Using ring crypto backend");
++                    #[expect(
++                        deprecated,
++                        reason = "use the project's pinned ring backend for iOS pairing"
++                    )]
+                     rustls::crypto::ring::default_provider()
+                 }
+ 
+@@ -614,6 +623,9 @@
+             let mut buf = [0u8; 4];
+             socket.read_exact(&mut buf).await?;
+             let len = u32::from_be_bytes(buf);
++            if len > 64 * 1024 * 1024 {
++                return Err(IdeviceError::UnexpectedResponse("oversized service plist".into()));
++            }
+             let mut buf = vec![0; len as usize];
+             socket.read_exact(&mut buf).await?;
+             let res: plist::Value = plist::from_bytes(&buf)?;
+--- a/src/provider.rs
++++ b/src/provider.rs
+@@ -23,6 +23,10 @@
+ /// This is an async trait that abstracts over different connection methods
+ /// (TCP, USB, etc.).
+ pub trait IdeviceProvider: Unpin + Send + Sync + std::fmt::Debug {
++    fn require_service_tls(&self) -> bool {
++        false
++    }
++
+     /// Establishes a connection to the specified port on the device
+     ///
+     /// # Arguments
+@@ -112,6 +116,8 @@
+ #[cfg(feature = "usbmuxd")]
+ #[derive(Debug, Clone)]
+ pub struct UsbmuxdProvider {
++    /// Network address reported by the local Apple service, if connected wirelessly.
++    pub network: Option<std::net::IpAddr>,
+     /// USB connection address
+     pub addr: UsbmuxdAddr,
+     /// Connection tag/identifier
+@@ -126,6 +132,10 @@
+ 
+ #[cfg(feature = "usbmuxd")]
+ impl IdeviceProvider for UsbmuxdProvider {
++    fn require_service_tls(&self) -> bool {
++        self.network.is_some()
++    }
++
+     /// Connects to the device over USB via usbmuxd
+     ///
+     /// # Arguments
+@@ -140,11 +150,28 @@
+         let addr = self.addr.clone();
+         let tag = self.tag;
+         let device_id = self.device_id;
++        let network = self.network;
+         let label = self.label.clone();
+ 
+         Box::pin(async move {
+             let usbmuxd = addr.connect(tag).await?;
+-            usbmuxd.connect_to_device(device_id, port, &label).await
++            let result = usbmuxd.connect_to_device(device_id, port, &label).await;
++            // Some muxers list Wi-Fi devices but don't forward their service ports.
++            use crate::usbmuxd::errors::UsbmuxdError;
++            if matches!(
++                result,
++                Err(IdeviceError::Usbmuxd(
++                    UsbmuxdError::ConnectionRefused
++                        | UsbmuxdError::BadCommand
++                        | UsbmuxdError::BadDevice
++                ))
++            ) && let Some(std::net::IpAddr::V4(ip)) = network
++                && ip.is_private()
++            {
++                let stream = tokio::net::TcpStream::connect((ip, port)).await?;
++                return Ok(Idevice::new(Box::new(stream), label));
++            }
++            result
+         })
+     }
+ 
+--- a/src/services/misagent.rs
++++ b/src/services/misagent.rs
+@@ -87,20 +87,9 @@
+         let mut res = self.idevice.read_plist().await?;
+ 
+         match res.remove("Status") {
+-            Some(plist::Value::Integer(status)) => {
+-                if let Some(status) = status.as_unsigned() {
+-                    if status == 0 {
+-                        Ok(())
+-                    } else {
+-                        Err(IdeviceError::MisagentFailure)
+-                    }
+-                } else {
+-                    warn!("Misagent return status wasn't unsigned");
+-                    Err(IdeviceError::UnexpectedResponse(
+-                        "install Status is not an unsigned integer".into(),
+-                    ))
+-                }
+-            }
++            // iOS also reports a refused installation as a negative OSStatus.
++            Some(plist::Value::Integer(status)) if status.as_signed() == Some(0) => Ok(()),
++            Some(plist::Value::Integer(_)) => Err(IdeviceError::MisagentFailure),
+             _ => {
+                 warn!("Did not get integer status response");
+                 Err(IdeviceError::UnexpectedResponse(
+@@ -189,6 +178,11 @@
+         self.idevice.send_plist(req).await?;
+ 
+         let mut res = self.idevice.read_plist().await?;
++        if let Some(status) = res.get("Status") {
++            if status.as_signed_integer() != Some(0) {
++                return Err(IdeviceError::MisagentFailure);
++            }
++        }
+         match res.remove("Payload") {
+             Some(plist::Value::Array(a)) => {
+                 let mut res = Vec::new();
+--- a/src/sni.rs
++++ b/src/sni.rs
+@@ -1,10 +1,7 @@
+ // Jackson Coxson
+ // https://gist.github.com/doroved/2c92ddd5e33f257f901c763b728d1b61
+ //
+-// Why:
+-// https://github.com/rustls/rustls/issues/578
+-// We aren't in control of the certs served.
+-// Assuming that there's no use for unchecked certs is naive.
++// Ferry: use the paired device certificate as the identity in place of a DNS name.
+ 
+ use rustls::{
+     ClientConfig, DigitallySignedStruct,
+@@ -19,44 +16,44 @@
+ use crate::{IdeviceError, pairing_file::PairingFile};
+ 
+ #[derive(Debug)]
+-pub struct NoServerNameVerification {
++struct PairedDevice {
++    certificate: CertificateDer<'static>,
+     inner: Arc<WebPkiServerVerifier>,
+ }
+ 
+-impl NoServerNameVerification {
+-    pub fn new(inner: Arc<WebPkiServerVerifier>) -> Self {
+-        Self { inner }
+-    }
+-}
+-
+-impl ServerCertVerifier for NoServerNameVerification {
++impl ServerCertVerifier for PairedDevice {
+     fn verify_server_cert(
+         &self,
+-        _end_entity: &CertificateDer<'_>,
++        end_entity: &CertificateDer<'_>,
+         _intermediates: &[CertificateDer<'_>],
+         _server_name: &ServerName<'_>,
+         _ocsp: &[u8],
+         _now: UnixTime,
+     ) -> Result<ServerCertVerified, rustls::Error> {
++        if end_entity != &self.certificate {
++            return Err(rustls::Error::InvalidCertificate(
++                rustls::CertificateError::UnknownIssuer,
++            ));
++        }
+         Ok(ServerCertVerified::assertion())
+     }
+ 
+     fn verify_tls12_signature(
+         &self,
+-        _message: &[u8],
+-        _cert: &CertificateDer<'_>,
+-        _dss: &DigitallySignedStruct,
++        message: &[u8],
++        cert: &CertificateDer<'_>,
++        dss: &DigitallySignedStruct,
+     ) -> Result<HandshakeSignatureValid, rustls::Error> {
+-        Ok(HandshakeSignatureValid::assertion())
++        self.inner.verify_tls12_signature(message, cert, dss)
+     }
+ 
+     fn verify_tls13_signature(
+         &self,
+-        _message: &[u8],
+-        _cert: &CertificateDer<'_>,
+-        _dss: &DigitallySignedStruct,
++        message: &[u8],
++        cert: &CertificateDer<'_>,
++        dss: &DigitallySignedStruct,
+     ) -> Result<HandshakeSignatureValid, rustls::Error> {
+-        Ok(HandshakeSignatureValid::assertion())
++        self.inner.verify_tls13_signature(message, cert, dss)
+     }
+ 
+     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+@@ -69,13 +66,19 @@
+     root_store.add(pairing_file.root_certificate.clone())?;
+     let private_key = PrivateKeyDer::from_pem_slice(&pairing_file.host_private_key)?;
+ 
+-    let mut config = ClientConfig::builder()
++    let provider = rustls::crypto::CryptoProvider::get_default()
++        .ok_or_else(|| IdeviceError::UnexpectedResponse("missing TLS provider".into()))?;
++    let mut config = ClientConfig::builder_with_provider(provider.clone())
++        .with_safe_default_protocol_versions()?
+         .with_root_certificates(root_store.clone())
+-        .with_client_auth_cert(vec![pairing_file.host_certificate.clone()], private_key)
+-        .unwrap();
++        .with_client_auth_cert(vec![pairing_file.host_certificate.clone()], private_key)?;
+ 
+-    let inner = rustls::client::WebPkiServerVerifier::builder(Arc::new(root_store)).build()?;
+-    let verifier = Arc::new(NoServerNameVerification::new(inner));
++    let inner = WebPkiServerVerifier::builder_with_provider(Arc::new(root_store), provider.clone())
++        .build()?;
++    let verifier = Arc::new(PairedDevice {
++        certificate: pairing_file.device_certificate.clone(),
++        inner,
++    });
+     config.dangerous().set_certificate_verifier(verifier);
+ 
+     Ok(config)
+--- a/src/usbmuxd/mod.rs
++++ b/src/usbmuxd/mod.rs
+@@ -464,8 +464,8 @@
+ 
+         // We are safe to unwrap as it only panics if the buffer isn't 4
+         let packet_size = u32::from_le_bytes(header_buffer[..4].try_into().unwrap());
+-        if packet_size < 17 {
+-            debug!("body size hint from usbmuxd is too small");
++        if !(17..=4 * 1024 * 1024).contains(&packet_size) {
++            debug!("invalid packet size from usbmuxd");
+             return Err(IdeviceError::Usbmuxd(UsbmuxdError::BadCommand));
+         }
+         let packet_size = packet_size - 16;
+@@ -495,6 +495,10 @@
+         let label = label.into();
+ 
+         UsbmuxdProvider {
++            network: match self.connection_type {
++                Connection::Network(ip) => Some(ip),
++                _ => None,
++            },
+             addr,
+             tag: self.device_id,
+             udid: self.udid.clone(),

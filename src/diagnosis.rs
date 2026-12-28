@@ -59,6 +59,12 @@ pub(super) fn token_error(error: &Report) -> String {
     .into()
 }
 
+pub(super) fn session_expired(error: &Report) -> bool {
+    error
+        .iter_downcast_context::<isideload::SideloadError>()
+        .any(|err| matches!(err, isideload::SideloadError::DeveloperError(1100, _)))
+}
+
 pub(super) fn sign_error(error: &Report, fallback: &'static str) -> String {
     for err in error.iter_downcast_context::<isideload::SideloadError>() {
         match err {
@@ -146,11 +152,11 @@ pub(super) fn install_error(error: &Report) -> String {
         ),
         (
             "locked",
-            "I05 · Разблокируйте iPhone и подтвердите доверие этому ПК.",
+            "I05 · Разблокируйте iPhone и подтвердите доверие этому компьютеру.",
         ),
         (
             "passcode",
-            "I05 · Разблокируйте iPhone и подтвердите доверие этому ПК.",
+            "I05 · Разблокируйте iPhone и подтвердите доверие этому компьютеру.",
         ),
     ] {
         if detail.contains(needle) {
@@ -210,7 +216,7 @@ pub fn reason(error: &Report, fallback: &'static str) -> &'static str {
         ),
         (
             "certificate",
-            "N01 · Ошибка сертификата TLS. Проверьте дату и время Windows, VPN и сетевые фильтры.",
+            "N01 · Ошибка сертификата TLS. Проверьте дату и время системы, VPN и сетевые фильтры.",
         ),
         (
             "dns",
@@ -358,6 +364,18 @@ fn sign_and_install_errors_redact_private_details() {
     assert!(install_error(&e).starts_with("I04") && !install_error(&e).contains("secret"));
     let e = report!("unexpected private path").into_dynamic();
     assert!(install_error(&e).starts_with("I00") && !install_error(&e).contains("private"));
+    let expired = report!(isideload::SideloadError::DeveloperError(
+        1100,
+        "expired".into()
+    ))
+    .into_dynamic();
+    assert!(session_expired(&expired));
+    let other = report!(isideload::SideloadError::DeveloperError(
+        7460,
+        "certs".into()
+    ))
+    .into_dynamic();
+    assert!(!session_expired(&other));
 }
 
 #[cfg(test)]

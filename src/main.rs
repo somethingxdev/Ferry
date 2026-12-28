@@ -30,7 +30,7 @@ use isideload::{
     },
 };
 use serde::{Deserialize, Serialize};
-use std::{path::PathBuf, process::Stdio, sync::Arc, time::Duration};
+use std::{collections::HashMap, path::PathBuf, process::Stdio, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     sync::{Mutex, mpsc, oneshot},
@@ -50,8 +50,11 @@ const LOCAL: &str =
     "A12 · Не удалось запустить Anisette. Проверьте разрешения Windows на запуск приложения.";
 #[cfg(target_os = "macos")]
 const LOCAL: &str = "Не удалось запустить Anisette. Проверьте CoreADI-26.x86_64 в ~/Library/Application Support/Ferry.";
+#[cfg(windows)]
 const DEVICE: &str =
     "Подключите iPhone, разблокируйте его и подтвердите доверие в Apple Devices или iTunes.";
+#[cfg(target_os = "macos")]
+const DEVICE: &str = "Подключите iPhone, разблокируйте его и подтвердите доверие в Finder.";
 const LOGIN: &str = "Введите Apple ID и пароль.";
 const BUSY: &str = "Установка уже выполняется.";
 const TEAM: &str =
@@ -360,6 +363,130 @@ async fn install(state: &App, request: Request) -> Result<String, String> {
     result
 }
 
+#[derive(Default)]
+struct Batch {
+    manual: Option<Session>,
+    refreshed: HashMap<String, Session>,
+}
+
+impl Batch {
+    fn select(&self, stored: Option<&Session>) -> Option<Session> {
+        match stored {
+            Some(session) => self
+                .refreshed
+                .get(&session.0.trim().to_lowercase())
+                .or(Some(session))
+                .cloned(),
+            None => self.manual.clone(),
+        }
+    }
+
+    fn remember(&mut self, manual: bool, session: Session) {
+        let key = session.0.trim().to_lowercase();
+        if manual {
+            self.manual = Some(session.clone());
+        }
+        self.refreshed.insert(key, session);
+    }
+}
+
+#[test]
+fn batch_reuses_refreshed_sessions_per_apple_id_without_mixing_accounts() {
+    let tok = |email: &str, value: &str| -> Session {
+        (
+            email.into(),
+            serde_json::from_value(serde_json::json!({
+                "token": value,
+                "duration": 0,
+                "expiry": 0
+            }))
+            .unwrap(),
+            "adsid".into(),
+        )
+    };
+    let mut batch = Batch::default();
+    let alice_old = tok("Alice@iCloud.com", "old-a");
+    let bob_old = tok("bob@icloud.com", "old-b");
+    assert_eq!(batch.select(Some(&alice_old)).unwrap().1.token, "old-a");
+    assert!(batch.select(None).is_none());
+
+    batch.remember(false, tok("alice@icloud.com", "fresh-a"));
+    assert_eq!(batch.select(Some(&alice_old)).unwrap().1.token, "fresh-a");
+    assert_eq!(batch.select(Some(&bob_old)).unwrap().1.token, "old-b");
+    assert!(batch.select(None).is_none());
+
+    batch.remember(true, tok("bob@icloud.com", "fresh-b"));
+    assert_eq!(batch.select(Some(&bob_old)).unwrap().1.token, "fresh-b");
+    assert_eq!(batch.select(None).unwrap().1.token, "fresh-b");
+}
+
+async fn connect_account(state: &App, email: &str, url: &str) -> Result<AppleAccount, String> {
+    let status = |s: &str| {
+        let _ = state.events.send(Event::Stage(s.to_owned()));
+    };
+    // Windows and macOS ADI snapshots are incompatible.
+    let anisette = local_provider(url, Vault(state.vault.0.join("adi-macos")))?;
+    status("Подключение к Apple…");
+    let mut account = AppleAccount::builder(email)
+        .anisette_provider(anisette)
+        .err_429_retries(None)
+        .build()
+        .await
+        .map_err(|e| {
+            diagnosis::reason(&e, "N00 · Ошибка соединения с Apple до проверки пароля.")
+        })?;
+    status("Подготовка локального Anisette…");
+    timeout(
+        Duration::from_secs(60),
+        account
+            .anisette_generator
+            .get_anisette_data(account.grandslam_client.clone()),
+    )
+    .await
+    .map_err(|_| "A00 · Время подготовки Anisette истекло.")?
+    .map_err(|e| diagnosis::reason(&e, "A11 · Anisette не вернул данные. Пароль не проверялся."))?;
+    Ok(account)
+}
+
+async fn authenticate(
+    state: &App,
+    account: &mut AppleAccount,
+    pass: &str,
+) -> Result<DeveloperSession, String> {
+    let status = |s: &str| {
+        let _ = state.events.send(Event::Stage(s.to_owned()));
+    };
+    let events = state.events.clone();
+    let ask_code = move |_: TwoFactorCallbackParams| {
+        let events = events.clone();
+        async move {
+            let (send, recv) = oneshot::channel();
+            events
+                .send(Event::Verify(send))
+                .map_err(|_| std::io::Error::from(std::io::ErrorKind::BrokenPipe))?;
+            let code = timeout(Duration::from_secs(150), recv).await??;
+            Ok(if code.is_empty() {
+                TwoFactorCallbackResponse::Abort
+            } else {
+                TwoFactorCallbackResponse::SubmitCode(code)
+            })
+        }
+    };
+    status("Вход в Apple ID…");
+    account
+        .login(pass, ask_code)
+        .await
+        .map_err(|e| diagnosis::reason(&e, "L03 · Не удалось завершить вход в Apple ID."))?;
+    status("Запрос токена разработчика у Apple…");
+    timeout(
+        Duration::from_secs(60),
+        DeveloperSession::from_account(account),
+    )
+    .await
+    .map_err(|_| "T02 · Запрос токена не завершился за минуту.")?
+    .map_err(|e| diagnosis::token_error(&e))
+}
+
 async fn renew_all(
     state: &App,
     device: String,
@@ -372,7 +499,7 @@ async fn renew_all(
         return Err("Запись удалена.".into());
     }
     let jobs = state.jobs()?;
-    let mut login = None;
+    let mut batch = Batch::default();
     for (index, id) in ids.into_iter().enumerate() {
         let job = jobs
             .iter()
@@ -385,11 +512,11 @@ async fn renew_all(
             renew: Some(id),
             ..Default::default()
         };
-        if job.session.is_none() && login.is_none() {
+        if job.session.is_none() && batch.manual.is_none() {
             req.email = email.clone();
             req.password = password.take();
         }
-        let result = run(state, req, Some(&mut login)).await;
+        let result = run(state, req, Some(&mut batch)).await;
         if let Err(e) = result {
             desktop::alert(state, desktop::Alert::Failed);
             return Err(e);
@@ -439,11 +566,7 @@ fn renewals_stay_with_the_installed_team() {
     ));
 }
 
-async fn run(
-    state: &App,
-    req: Request,
-    batch: Option<&mut Option<Session>>,
-) -> Result<String, String> {
+async fn run(state: &App, req: Request, batch: Option<&mut Batch>) -> Result<String, String> {
     let password = req.password;
     let status = |s: &str| {
         let _ = state.events.send(Event::Stage(s.to_owned()));
@@ -485,8 +608,13 @@ async fn run(
         return Err(inventory::CHANGED.into());
     }
     let stored = prior.and_then(|j| j.session.as_ref());
-    let saved = stored.or_else(|| batch.as_deref().and_then(Option::as_ref));
+    let was_auto = stored.is_some();
+    let saved = match batch.as_deref() {
+        Some(cache) => cache.select(stored),
+        None => stored.cloned(),
+    };
     let email = saved
+        .as_ref()
         .map(|s| s.0.clone())
         .or(req.email)
         .ok_or(LOGIN)?
@@ -497,79 +625,59 @@ async fn run(
     }
     status("Запуск локального Anisette…");
     let (_worker, url) = local_helper(req.interactive.then_some(state)).await?;
-    // Windows and macOS ADI snapshots are incompatible.
-    let anisette = local_provider(&url, Vault(state.vault.0.join("adi-macos")))?;
-    status("Подключение к Apple…");
-    let mut account = AppleAccount::builder(&email)
-        .anisette_provider(anisette)
-        .err_429_retries(None)
-        .build()
-        .await
-        .map_err(|e| {
-            diagnosis::reason(&e, "N00 · Ошибка соединения с Apple до проверки пароля.")
-        })?;
-    status("Подготовка локального Anisette…");
-    timeout(
-        Duration::from_secs(60),
-        account
-            .anisette_generator
-            .get_anisette_data(account.grandslam_client.clone()),
-    )
-    .await
-    .map_err(|_| "A00 · Время подготовки Anisette истекло.")?
-    .map_err(|e| diagnosis::reason(&e, "A11 · Anisette не вернул данные. Пароль не проверялся."))?;
+    let mut account = connect_account(state, &email, &url).await?;
+    let used_saved = saved.is_some();
+    let mut reauthed = false;
     let mut session = if let Some((_, token, adsid)) = saved {
         DeveloperSession::new(
-            token.clone(),
-            adsid.clone(),
+            token,
+            adsid,
             account.grandslam_client,
             account.anisette_generator,
         )
     } else {
         let pass = password.ok_or(LOGIN)?;
-        let events = state.events.clone();
-        let ask_code = move |_: TwoFactorCallbackParams| {
-            let events = events.clone();
-            async move {
-                let (send, recv) = oneshot::channel();
-                events
-                    .send(Event::Verify(send))
-                    .map_err(|_| std::io::Error::from(std::io::ErrorKind::BrokenPipe))?;
-                let code = timeout(Duration::from_secs(150), recv).await??;
-                Ok(if code.is_empty() {
-                    TwoFactorCallbackResponse::Abort
-                } else {
-                    TwoFactorCallbackResponse::SubmitCode(code)
-                })
-            }
-        };
-        status("Вход в Apple ID…");
-        account
-            .login(&pass, ask_code)
-            .await
-            .map_err(|e| diagnosis::reason(&e, "L03 · Не удалось завершить вход в Apple ID."))?;
+        let session = authenticate(state, &mut account, &pass).await?;
         drop(pass);
-        status("Запрос токена разработчика у Apple…");
-        timeout(
-            Duration::from_secs(60),
-            DeveloperSession::from_account(&mut account),
-        )
-        .await
-        .map_err(|_| "T02 · Запрос токена не завершился за минуту.")?
-        .map_err(|e| diagnosis::token_error(&e))?
+        session
+    };
+    status("Проверка команды Apple Developer…");
+    let teams = match timeout(Duration::from_secs(60), session.list_teams()).await {
+        Ok(Ok(teams)) => teams,
+        Ok(Err(e)) if used_saved && req.interactive && diagnosis::session_expired(&e) => {
+            let (send, recv) = oneshot::channel();
+            state
+                .events
+                .send(Event::Reauth(email.clone(), send))
+                .map_err(|_| diagnosis::sign_error(&e, TEAM))?;
+            let Some(pass) = timeout(Duration::from_secs(150), recv)
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .flatten()
+            else {
+                return Err(diagnosis::sign_error(&e, TEAM));
+            };
+            let mut fresh = connect_account(state, &email, &url).await?;
+            session = authenticate(state, &mut fresh, &pass).await?;
+            drop(pass);
+            reauthed = true;
+            status("Проверка команды Apple Developer…");
+            timeout(Duration::from_secs(60), session.list_teams())
+                .await
+                .map_err(|_| TEAM)?
+                .map_err(|e| diagnosis::sign_error(&e, TEAM))?
+        }
+        Ok(Err(e)) => return Err(diagnosis::sign_error(&e, TEAM)),
+        Err(_) => return Err(TEAM.into()),
     };
     let token = || (email.clone(), session.token.clone(), session.adsid.clone());
-    if saved.is_none()
+    if (!used_saved || reauthed)
         && let Some(cache) = batch
     {
-        *cache = Some(token());
+        cache.remember(!was_auto, token());
     }
-    let keep = req.auto.unwrap_or(stored.is_some()).then(token);
-    status("Проверка команды Apple Developer…");
-    let teams = timeout(Duration::from_secs(60), session.list_teams())
-        .await
-        .map_err(|_| TEAM)?
-        .map_err(|e| diagnosis::sign_error(&e, TEAM))?;
+    let keep = req.auto.unwrap_or(was_auto).then(token);
     let team = select_team(teams, installed.as_ref().map(|app| app.id.as_str()))?;
     let signed_id = format!("{}.{}", pkg.id, team.team_id);
     if installed.as_ref().is_some_and(|app| app.id != signed_id) {
@@ -588,6 +696,7 @@ async fn run(
             record.expires = Some(end);
             record.signed_id = Some(signed_id);
             record.version = pkg.version.or(pkg.build);
+            record.session = keep;
             state
                 .save(&jobs)
                 .map_err(|_| "Профиль обновлён, но новый срок не сохранён.")?;

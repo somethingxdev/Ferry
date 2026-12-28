@@ -15,7 +15,11 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+#[cfg(windows)]
 const SERVICE: &str = "Запустите Apple Mobile Device Service или установите Apple Devices.";
+#[cfg(target_os = "macos")]
+const SERVICE: &str =
+    "Служба подключения iPhone недоступна. Переподключите iPhone или перезагрузите Mac.";
 type Link = (UsbmuxdProvider, IdeviceInfo, bool);
 pub type Device = (String, String, bool, String);
 
@@ -132,9 +136,9 @@ pub async fn check_wifi(device: Option<String>) -> ResultUi<()> {
     let d = network
         .pop()
         .ok_or("Служба Apple не видит iPhone по Wi-Fi.")?;
-    let (provider, _, _) = connect(d)
-        .await
-        .map_err(|_| "iPhone виден по Wi-Fi. Разблокируйте его и проверьте доверие к ПК.")?;
+    let (provider, _, _) = connect(d).await.map_err(
+        |_| "iPhone виден по Wi-Fi. Разблокируйте его и проверьте доверие к этому компьютеру.",
+    )?;
     // Test the same two services as install_app without uploading or installing anything.
     timeout(Duration::from_secs(12), async {
         AfcClient::connect(&provider).await?;

@@ -80,3 +80,67 @@ fn localized_codes_and_expiry() {
     assert_eq!(expiry(Some(13 * 3600), 0, true), "Истекает через 13 часов");
     assert_eq!(expiry(Some(3), 3, false), "Expired");
 }
+
+#[test]
+fn english_dictionary_covers_all_codes_and_core_messages() {
+    let has_cyrillic = |s: &str| s.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c));
+    for (&key, &val) in ENGLISH.iter() {
+        assert!(!key.is_empty() && !val.is_empty(), "empty entry: {key:?}");
+        assert!(!has_cyrillic(val), "English value contains Cyrillic: {val}");
+    }
+    for msg in [
+        crate::SAVE,
+        crate::LOCAL,
+        crate::DEVICE,
+        crate::LOGIN,
+        crate::BUSY,
+        crate::TEAM,
+        crate::NOT_EXTENDED,
+        crate::IPA,
+        crate::inventory::UNAVAILABLE,
+        crate::inventory::ABSENT,
+        crate::inventory::DIFFERENT,
+        crate::inventory::CHANGED,
+    ] {
+        let translated = translate(msg, false);
+        assert!(
+            !has_cyrillic(&translated),
+            "Missing English translation for: {msg}"
+        );
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut seen = std::collections::HashSet::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|s| s.to_str()) != Some("rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        for (i, _) in text.match_indices(" · ") {
+            if let Some(code) = i.checked_sub(3).and_then(|start| text.get(start..i)) {
+                let b = code.as_bytes();
+                if b[0].is_ascii_uppercase() && b[1].is_ascii_digit() && b[2].is_ascii_digit() {
+                    assert!(
+                        ENGLISH.contains_key(code),
+                        "Missing English entry for error code {code} in {}",
+                        path.display()
+                    );
+                    seen.insert(code.to_owned());
+                }
+            }
+        }
+    }
+    for &key in ENGLISH.keys() {
+        let b = key.as_bytes();
+        if b.len() == 3
+            && b[0].is_ascii_uppercase()
+            && b[1].is_ascii_digit()
+            && b[2].is_ascii_digit()
+        {
+            assert!(
+                seen.contains(key),
+                "Unused error code in english.json: {key}"
+            );
+        }
+    }
+}
