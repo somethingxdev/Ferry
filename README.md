@@ -9,14 +9,14 @@ Ferry signs an IPA on your computer, installs it on your iPhone and keeps track 
 
 | Platform | Status | Requirements |
 | --- | --- | --- |
-| [Windows x64 · Ferry.exe](https://github.com/somethingxdev/Ferry/releases/download/v0.1.1/Ferry.exe) | Tested locally | Direct3D 11 and Apple Devices |
-| [macOS 14+ · Apple Silicon](https://github.com/somethingxdev/Ferry/releases/download/v0.1.1/Ferry-0.1.1-macOS-arm64.zip) | Experimental, needs device testing | Finder pairing and Keychain access |
+| [Windows x64 · Ferry.exe](https://github.com/somethingxdev/Ferry/releases/download/v0.1.3/Ferry.exe) | Tested locally | Direct3D 11 and Apple Devices |
+| [macOS 14+ · Apple Silicon](https://github.com/somethingxdev/Ferry/releases/download/v0.1.3/Ferry-0.1.3-macOS-arm64.zip) | Experimental, needs device testing | Finder pairing and Keychain access |
 
-**Before signing in:** Windows requires CoreADI. The Mac source build uses Apple's AOSKit directly. Previously released Mac builds through 0.1.2 still use the CoreADI helper.
+**Before signing in:** Windows requires CoreADI. Starting with 0.1.3, Ferry on Mac uses Apple's AOSKit directly. Older Mac releases use the CoreADI helper.
 
 ### First launch
 
-Compare the file's SHA-256 with the [release notes](https://github.com/somethingxdev/Ferry/releases/tag/v0.1.1) using `Get-FileHash` on Windows or `shasum -a 256` on macOS.
+Compare the file's SHA-256 with the [release notes](https://github.com/somethingxdev/Ferry/releases/tag/v0.1.3) using `Get-FileHash` on Windows or `shasum -a 256` on macOS.
 
 - **Windows:** Quit any older version from the tray, then open `Ferry.exe`. It contains the Anisette helper, which Ferry starts in the background when needed. The Windows build is unsigned.
 - **Mac:** Extract the ZIP and move `Ferry.app` to Applications. This build is ad hoc signed and has no Apple notarization. If macOS cannot verify the developer, read [Apple's instructions](https://support.apple.com/102445). Stop if macOS reports damage or malware. No system-wide security changes are necessary.
