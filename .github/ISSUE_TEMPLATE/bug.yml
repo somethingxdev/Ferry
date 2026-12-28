@@ -1,0 +1,28 @@
+name: Bug report
+description: Report a problem with Ferry on Windows or macOS.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reports are public. Remove your Apple ID, names, UDID, paths and serial numbers.
+        Never attach credentials, pairing files, profiles, IPA files, CoreADI, vault data or full logs.
+        Use [private reporting](https://github.com/somethingxdev/Ferry/security/advisories/new) for security issues.
+  - type: input
+    id: version
+    attributes:
+      label: Ferry version and operating system
+      placeholder: 0.1.0 Beta, macOS 26.7.1, Apple Silicon
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: iOS version and connection, if applicable
+      placeholder: iOS 26, USB
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the expected result, what happened instead and any error code.
+    validations:
+      required: true

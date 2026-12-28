@@ -1,4 +1,5 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod coreadi;
 mod desktop;
 mod devices;
 mod diagnosis;
@@ -241,6 +242,7 @@ async fn local_helper() -> ResultUi<(tokio::process::Child, String)> {
         env!("HELPER_SHA256"),
         "A13 · Изменился файл Anisette. Запуск отменён.",
     )?;
+    coreadi::prepare(&adi).map_err(|_| LOCAL)?;
     let _adi_lock = verify(
         &adi,
         env!("COREADI_SHA256"),
@@ -287,6 +289,21 @@ async fn local_helper() -> ResultUi<(tokio::process::Child, String)> {
 async fn helper_listens_locally_without_login() {
     let (mut child, url) = local_helper().await.expect("verified helper starts");
     assert!(url.starts_with("http://127.0.0.1:"));
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    assert_eq!(client.get(&url).send().await.unwrap().status(), 404);
+    assert_eq!(
+        client
+            .get(format!("{url}/v3/client_info"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
     child.kill().await.expect("stop helper");
 }
 

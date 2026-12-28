@@ -10,5 +10,11 @@
 *.key
 *.pem
 CoreADI*
+adid
+*.trim-paths.json
+*.pfx
+*.mobiledevice
+*.provisionprofile
+*.dSYM/
 vault/
 .DS_Store

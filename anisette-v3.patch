@@ -1,0 +1,129 @@
+diff --git a/crates/anisette-server/src/main.rs b/crates/anisette-server/src/main.rs
+index 03468d5..9a7321b 100644
+--- a/crates/anisette-server/src/main.rs
++++ b/crates/anisette-server/src/main.rs
+@@ -58,4 +58,8 @@ fn run(args: Args) -> anisette::provisioning::Result<()> {
+         return Ok(());
+     }
++    // Ferry modification, 2026-12-28: only serve local V3 requests.
++    if !args.v3_only || !args.listen.ip().is_loopback() {
++        return Err("Ferry requires --v3-only and a loopback address".into());
++    }
+     let cli_binary = args.binary.as_deref().map(|path| (args.backend, path));
+     let config = config::RuntimeConfig::from_env(cli_binary)?;
+diff --git a/crates/anisette/Cargo.toml b/crates/anisette/Cargo.toml
+index a1a97d4..781efbc 100644
+--- a/crates/anisette/Cargo.toml
++++ b/crates/anisette/Cargo.toml
+@@ -22,4 +22,4 @@ sha2.workspace = true
+ plist = "1.10"
+ url = "2"
+-reqwest.workspace = true
++reqwest = { workspace = true, optional = true }
+ time = { version = "0.3", features = ["formatting"] }
+diff --git a/crates/anisette/src/provisioning.rs b/crates/anisette/src/provisioning.rs
+index 4c939b1..86039c4 100644
+--- a/crates/anisette/src/provisioning.rs
++++ b/crates/anisette/src/provisioning.rs
+@@ -1,9 +1,14 @@
+-//! Apple device provisioning over HTTPS. Never accepts Apple account credentials.
++//! Ferry modification, 2026-12-28: disable the V1 HTTP client in V3-only builds.
++use crate::protocol::ClientInfo;
++#[cfg(feature = "reqwest")]
+ use crate::protocol::{
+-    ClientInfo, Identifier, MAX_FIELD_BYTES, MAX_HEADER_BYTES, MAX_SERIAL_BYTES, decode_binary,
++    Identifier, MAX_FIELD_BYTES, MAX_HEADER_BYTES, MAX_SERIAL_BYTES, decode_binary,
+     valid_header_value,
+ };
++#[cfg(feature = "reqwest")]
+ use base64::{Engine, engine::general_purpose::STANDARD};
++#[cfg(feature = "reqwest")]
+ use plist::{Dictionary, Value};
++#[cfg(feature = "reqwest")]
+ use reqwest::{
+     Certificate,
+@@ -13,4 +18,5 @@ use reqwest::{
+ };
+ use sha2::{Digest, Sha256};
++#[cfg(feature = "reqwest")]
+ use std::{
+     fmt,
+@@ -19,4 +25,5 @@ use std::{
+ };
+ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
++#[cfg(feature = "reqwest")]
+ fn field<'a>(v: &'a Value, key: &str) -> Result<&'a Value> {
+     v.as_dictionary()
+@@ -24,4 +31,5 @@ fn field<'a>(v: &'a Value, key: &str) -> Result<&'a Value> {
+         .ok_or_else(|| "missing plist field".into())
+ }
++#[cfg(feature = "reqwest")]
+ fn string<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
+     field(v, key)?
+@@ -29,5 +37,7 @@ fn string<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
+         .ok_or_else(|| "expected plist string".into())
+ }
++#[cfg(feature = "reqwest")]
+ const MAX_RESPONSE: usize = 1024 * 1024;
++#[cfg(feature = "reqwest")]
+ fn response(request: RequestBuilder, stage: &str, key: &str) -> Result<Value> {
+     let response = request.send().map_err(|error| {
+@@ -58,4 +68,5 @@ fn response(request: RequestBuilder, stage: &str, key: &str) -> Result<Value> {
+         .ok_or_else(|| "missing plist field".into())
+ }
++#[cfg(feature = "reqwest")]
+ fn endpoint(raw: &str) -> Result<url::Url> {
+     let url = url::Url::parse(raw)?;
+@@ -70,4 +81,5 @@ fn endpoint(raw: &str) -> Result<url::Url> {
+     Ok(url)
+ }
++#[cfg(feature = "reqwest")]
+ fn post(client: &Client, url: url::Url, request: Dictionary, stage: &str) -> Result<Value> {
+     let root = Value::Dictionary(Dictionary::from_iter([
+@@ -105,4 +117,5 @@ pub fn client_time() -> Result<String> {
+ }
+ /// One Apple device exchange, also usable by a V3 client. No account credentials.
++#[cfg(feature = "reqwest")]
+ pub struct Exchange {
+     client: Client,
+@@ -110,4 +123,5 @@ pub struct Exchange {
+ }
+ 
++#[cfg(feature = "reqwest")]
+ impl fmt::Debug for Exchange {
+     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+@@ -135,4 +149,5 @@ pub struct ProvisioningHeaders<'a> {
+ }
+ 
++#[cfg(feature = "reqwest")]
+ impl ProvisioningHeaders<'_> {
+     fn for_device(self, identifier: [u8; 16]) -> Result<HeaderMap> {
+@@ -161,4 +176,21 @@ impl ProvisioningHeaders<'_> {
+ }
+ 
++#[cfg(not(feature = "reqwest"))]
++pub struct Exchange(());
++
++#[cfg(not(feature = "reqwest"))]
++impl Exchange {
++    pub fn start(_: [u8; 16], _: ClientInfo<'_>) -> Result<(Self, Vec<u8>)> {
++        Err("V1 provisioning disabled".into())
++    }
++    pub fn start_with_headers(_: [u8; 16], _: ProvisioningHeaders<'_>) -> Result<(Self, Vec<u8>)> {
++        Err("V1 provisioning disabled".into())
++    }
++    pub fn finish(self, _: &[u8]) -> Result<FinishData> {
++        Err("V1 provisioning disabled".into())
++    }
++}
++
++#[cfg(feature = "reqwest")]
+ impl Exchange {
+     /// Contacts Apple to obtain start data for one device provisioning exchange.
+@@ -261,5 +293,5 @@ macro_rules! finish_exchange {
+ }
+ 
+-#[cfg(test)]
++#[cfg(all(test, feature = "reqwest"))]
+ mod tests {
+     use super::{ClientInfo, ProvisioningHeaders, endpoint};

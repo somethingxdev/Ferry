@@ -2,6 +2,9 @@
 name="ferry"
 version="0.1.0"
 edition="2024"
+license="MIT"
+repository="https://github.com/somethingxdev/Ferry"
+publish=false
 
 [features]
 sandbox=["gpui-kit/test-support"]
@@ -53,3 +56,6 @@ tokio-rustls={version="0.26",default-features=false,features=["ring"]}
 
 [profile.dev]
 debug=0
+
+[profile.release]
+strip="symbols"

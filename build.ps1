@@ -1,7 +1,9 @@
 $ErrorActionPreference = 'Stop'
+$oldFlags = $env:CARGO_ENCODED_RUSTFLAGS
 Push-Location $PSScriptRoot
 try {
     if (!(Test-Path ..\anisette-server.exe)) { & .\build-helper.ps1 }
+    . .\windows-paths.ps1
     cargo test --release --locked --quiet
     if ($LASTEXITCODE) { throw 'Tests failed' }
     cargo build --release --locked --quiet
@@ -16,5 +18,6 @@ try {
     }
     Get-FileHash ..\Ferry.exe
 } finally {
+    $env:CARGO_ENCODED_RUSTFLAGS = $oldFlags
     Pop-Location
 }
