@@ -7,10 +7,9 @@ mod inventory;
 mod ipa;
 mod messages;
 mod profile;
+mod runtime;
 mod ui;
 mod vault;
-#[cfg(windows)]
-mod windows_runtime;
 use isideload::{
     anisette::remote_v3::RemoteV3AnisetteProvider,
     auth::apple_account::{
@@ -202,22 +201,17 @@ async fn browse() -> Option<PathBuf> {
         .await
         .map(|p| p.path().to_owned())
 }
-async fn local_helper(_app: Option<&App>) -> ResultUi<(tokio::process::Child, String)> {
+async fn local_helper(app: Option<&App>) -> ResultUi<(tokio::process::Child, String)> {
+    let data = desktop::local_data().map_err(|_| LOCAL)?;
     #[cfg(windows)]
-    let (exe, adi) = {
-        let cache = desktop::local_data()
-            .map_err(|_| LOCAL)?
-            .join(ID)
-            .join("runtime");
-        windows_runtime::prepare(&runtime_dir()?, &cache, _app.map(|a| &a.events)).await?
-    };
+    let cache = data.join(ID).join("runtime");
     #[cfg(target_os = "macos")]
-    let (exe, adi) = (
-        runtime_dir()?.join("anisette-server"),
-        desktop::local_data()
-            .map_err(|_| LOCAL)?
-            .join("Ferry/CoreADI-26.x86_64"),
-    );
+    let cache = data.join(if cfg!(feature = "sandbox") {
+        ID
+    } else {
+        "Ferry"
+    });
+    let (exe, adi) = runtime::prepare(&runtime_dir()?, &cache, app.map(|a| &a.events)).await?;
     start_helper(&exe, &adi).await
 }
 
@@ -259,8 +253,6 @@ async fn start_helper(
         env!("HELPER_SHA256"),
         "A13 · Изменился файл Anisette. Запуск отменён.",
     )?;
-    #[cfg(target_os = "macos")]
-    coreadi::prepare(adi).map_err(|_| LOCAL)?;
     let _adi_lock = verify(
         adi,
         env!("COREADI_SHA256"),
@@ -338,6 +330,7 @@ fn local_provider(
 }
 #[derive(Default)]
 struct Request {
+    interactive: bool,
     path: Option<PathBuf>,
     device: String,
     email: Option<String>,
@@ -387,6 +380,7 @@ async fn renew_all(
             .ok_or("Запись удалена.")?;
         let _ = state.events.send(Event::Batch(index, job.name.clone()));
         let mut req = Request {
+            interactive: true,
             device: device.clone(),
             renew: Some(id),
             ..Default::default()
@@ -502,7 +496,7 @@ async fn run(
         return Err(LOGIN.into());
     }
     status("Запуск локального Anisette…");
-    let (_worker, url) = local_helper(Some(state)).await?;
+    let (_worker, url) = local_helper(req.interactive.then_some(state)).await?;
     // Windows and macOS ADI snapshots are incompatible.
     let anisette = local_provider(&url, Vault(state.vault.0.join("adi-macos")))?;
     status("Подключение к Apple…");

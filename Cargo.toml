@@ -30,7 +30,7 @@ apple-codesign-quick="=0.2.0"
 futures-util={version="0.3",default-features=false}
 x509-cert="0.2.5"
 rootcause="0.13"
-reqwest={version="0.13.5",default-features=false}
+reqwest={version="0.13.5",default-features=false,features=["native-tls"]}
 sha2="0.10"
 zeroize="1"
 tokio={version="1",features=["full"]}
@@ -42,7 +42,6 @@ rfd="0.17"
 tempfile="3"
 
 [target.'cfg(windows)'.dependencies]
-reqwest={version="0.13.5",default-features=false,features=["native-tls"]}
 raw-window-handle="0.6"
 windows={version="0.62",features=["Data_Xml_Dom","UI_Notifications"]}
 winreg="0.56"

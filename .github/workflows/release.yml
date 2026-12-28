@@ -1,0 +1,104 @@
+name: Ferry beta
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      CARGO_HOME: D:\cargo
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: source
+          persist-credentials: false
+      - name: Build and test Windows x64
+        working-directory: source
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\fxc.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$sdk) { throw 'Windows SDK missing' }
+          $env:PATH = "$($sdk.DirectoryName);$env:PATH"
+          git config --global core.longpaths true
+          .\build-helper.ps1
+          .\build.ps1
+          python .github/verify.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Ferry-Windows-x64
+          path: Ferry.exe
+          if-no-files-found: error
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check native toolchain
+        run: |
+          test "$(uname -m)" = arm64
+          xcrun -sdk macosx -find metal || xcodebuild -downloadComponent MetalToolchain
+          rustup show active-toolchain
+          cargo fmt --check
+      - name: Build, test and package
+        run: |
+          bash build-macos.sh
+          python3 .github/notices.py
+          python3 .github/verify.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Ferry-macOS-arm64-and-sources
+          path: dist/*.zip
+          if-no-files-found: error
+  publish:
+    needs: [windows, macos]
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: Ferry-*
+          merge-multiple: true
+          digest-mismatch: error
+          path: dist
+      - name: Verify tag and publish both builds together
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version=${GITHUB_REF_NAME#v}
+          [[ "$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)" == "$GITHUB_SHA" ]]
+          files=(Ferry.exe "Ferry-$version-macOS-arm64.zip" "Ferry-$version-notices.zip" anisette-server-ferry-v3-source.zip)
+          for file in "${files[@]}"; do test -s "$file" && test ! -L "$file" || exit 1; done
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          cat > notes.md <<'EOF'
+          **Beta.** The Mac build has passed automated checks. The interface and iPhone installation and renewal still need testing on a Mac.
+
+          - **Windows x64:** Download just `Ferry.exe`. Quit any older copy from the tray first. Apple Devices is required. The EXE is unsigned.
+          - **Apple Silicon, macOS 14+:** Extract the macOS ZIP and move `Ferry.app` to Applications. Ad hoc signed, without notarization.
+
+          Ferry starts Anisette locally. If no compatible CoreADI is available, a manual install or renewal asks before downloading the Apple component from `sharebin.eu`. This third-party host sees your IP address. Ferry sends no account or phone details to it and verifies the file before use. Use only components you are authorized to use.
+
+          **SHA-256**
+          ```
+          EOF
+          cat SHA256SUMS.txt >> notes.md
+          echo '```' >> notes.md
+          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease \
+            --title "Ferry $version Beta" --notes-file notes.md "${files[@]}" SHA256SUMS.txt
+          test "$(gh release view "$GITHUB_REF_NAME" --json isDraft,isPrerelease,assets \
+            --jq '(.isDraft == false and .isPrerelease and (.assets | length == 5))')" = true

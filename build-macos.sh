@@ -41,6 +41,7 @@ cp icons/Ferry.icns "$app/Contents/Resources/"
 cp LICENSE "$app/Contents/Resources/Ferry-LICENSE"
 cp "$helper/LICENSE" "$app/Contents/Resources/Anisette-LICENSE"
 cp "$helper/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/Anisette-NOTICES.md"
+cp "$helper/crates/adi-android/LICENSE-MIT-Anisette.py" "$app/Contents/Resources/Anisette-MIT.txt"
 cp vendor/idevice-0.1.69/LICENSE.txt "$app/Contents/Resources/idevice-LICENSE.txt"
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

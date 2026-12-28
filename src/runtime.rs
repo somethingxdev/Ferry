@@ -6,7 +6,9 @@ use std::{
 };
 use tokio::sync::{mpsc, oneshot};
 
+#[cfg(windows)]
 const HELPER: &[u8] = include_bytes!("../../anisette-server.exe");
+#[cfg(windows)]
 const LICENSES: &str = concat!(
     "Ferry\n",
     include_str!("../LICENSE"),
@@ -24,8 +26,7 @@ const COMPONENT: &str = "CoreADI-26.x86_64";
 const DOWNLOAD: &str =
     "A15 · Не удалось скачать CoreADI с sharebin.eu. Проверьте соединение и повторите попытку.";
 const INVALID: &str = "A16 · CoreADI не прошёл проверку. Нужен компонент из macOS 26.7.1 (25G241).";
-const STORAGE: &str =
-    "A17 · Не удалось подготовить файлы Ferry. Проверьте свободное место и доступ к LocalAppData.";
+const STORAGE: &str = "A17 · Не удалось подготовить файлы Ferry. Проверьте свободное место и права на запись в папку данных приложения.";
 const MISSING: &str = "A18 · Для входа нужен CoreADI. Запустите установку или продление вручную и подтвердите загрузку.";
 
 fn file_error(error: io::Error) -> &'static str {
@@ -36,6 +37,7 @@ fn file_error(error: io::Error) -> &'static str {
     }
 }
 
+#[cfg(windows)]
 fn unpack(cache: &Path) -> io::Result<PathBuf> {
     let dir = cache.join(env!("HELPER_SHA256"));
     let exe = dir.join("anisette-server.exe");
@@ -57,22 +59,42 @@ pub(super) async fn prepare(
     let adi = cache.join(COMPONENT);
     let target = adi.clone();
     let source = app_dir.to_owned();
+    #[cfg(windows)]
     let cache = cache.to_owned();
     let exe = tokio::task::spawn_blocking(move || {
-        if !target.try_exists()? {
-            for path in [source.join(COMPONENT), source.join("adid")] {
-                if path.try_exists()? {
-                    coreadi::import(&path, &target)?;
-                    break;
+        #[cfg(target_os = "macos")]
+        {
+            coreadi::prepare(
+                &target,
+                Path::new("/System/Library/PrivateFrameworks/CoreADI.framework/Versions/A/adid"),
+            )?;
+            Ok(source.join("anisette-server"))
+        }
+        #[cfg(windows)]
+        {
+            if !target.try_exists()? {
+                for path in [source.join(COMPONENT), source.join("adid")] {
+                    if path.try_exists()? {
+                        coreadi::import(&path, &target)?;
+                        break;
+                    }
                 }
             }
+            unpack(&cache)
         }
-        unpack(&cache)
     })
     .await
     .map_err(|_| STORAGE)?
     .map_err(file_error)?;
-    if !tokio::fs::try_exists(&adi).await.map_err(file_error)? {
+    ensure_component(&adi, events).await?;
+    Ok((exe, adi))
+}
+
+async fn ensure_component(
+    adi: &Path,
+    events: Option<&mpsc::UnboundedSender<Event>>,
+) -> ResultUi<()> {
+    if !tokio::fs::try_exists(adi).await.map_err(file_error)? {
         let events = events.ok_or(MISSING)?;
         let (send, approval) = oneshot::channel();
         events
@@ -81,13 +103,13 @@ pub(super) async fn prepare(
         approval.await.map_err(|_| MISSING)?;
         let _ = events.send(Event::Stage("Загрузка CoreADI с sharebin.eu…".into()));
         let bytes = download().await?;
-        let target = adi.clone();
+        let target = adi.to_owned();
         tokio::task::spawn_blocking(move || coreadi::save(&bytes, &target))
             .await
             .map_err(|_| STORAGE)?
             .map_err(file_error)?;
     }
-    Ok((exe, adi))
+    Ok(())
 }
 
 // Use an isolated client: no Apple headers, session cookies or redirects.
@@ -122,14 +144,14 @@ async fn download() -> ResultUi<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sha2::{Digest, Sha256};
 
     #[tokio::test]
-    async fn clean_folder_requires_permission_and_blocks_modified_files() {
+    async fn missing_component_requires_manual_permission() {
         let temp = tempfile::tempdir().unwrap();
-        let cache = temp.path().join("cache");
+        let adi = temp.path().join(COMPONENT);
+        assert_eq!(ensure_component(&adi, None).await, Err(MISSING));
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let (result, ()) = tokio::join!(prepare(temp.path(), &cache, Some(&tx)), async {
+        let (result, ()) = tokio::join!(ensure_component(&adi, Some(&tx)), async {
             let Some(Event::DownloadCoreAdi(cancel)) =
                 tokio::time::timeout(Duration::from_secs(10), rx.recv())
                     .await
@@ -141,15 +163,23 @@ mod tests {
         });
         assert_eq!(result, Err(MISSING));
         assert!(rx.try_recv().is_err());
-        assert!(!cache.join(COMPONENT).exists());
+        assert!(!adi.exists());
+        assert!(coreadi::save(&vec![0; coreadi::SIZE], &adi).is_err());
+        assert!(!adi.exists());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn blocks_modified_files() {
+        use sha2::{Digest, Sha256};
+        let temp = tempfile::tempdir().unwrap();
+        let cache = temp.path().join("cache");
         let exe = unpack(&cache).unwrap();
         assert_eq!(
             format!("{:x}", Sha256::digest(std::fs::read(&exe).unwrap())),
             env!("HELPER_SHA256")
         );
         let adi = cache.join(COMPONENT);
-        assert!(coreadi::save(&vec![0; coreadi::SIZE], &adi).is_err());
-        assert!(!adi.exists());
         std::fs::write(&adi, "invalid").unwrap();
         assert!(
             crate::start_helper(&exe, &adi)
@@ -166,6 +196,7 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
     #[tokio::test]
     #[ignore = "Downloads the pinned component from sharebin.eu without signing in"]
     async fn first_download_then_offline_restart() {

@@ -26,18 +26,26 @@ fn intel_slice(bytes: &[u8]) -> Option<&[u8]> {
 }
 
 #[cfg(any(test, target_os = "macos"))]
-pub fn prepare(dest: &Path) -> io::Result<()> {
+pub(super) fn prepare(dest: &Path, system: &Path) -> io::Result<()> {
     if dest.try_exists()? {
         return Ok(());
     }
     let source = dest.with_file_name("adid");
-    #[cfg(target_os = "macos")]
-    let source = if source.try_exists()? {
-        source
-    } else {
-        "/System/Library/PrivateFrameworks/CoreADI.framework/Versions/A/adid".into()
-    };
-    import(&source, dest)
+    if source.try_exists()? {
+        return import(&source, dest);
+    }
+    // Other macOS builds may have a different or ARM-only system component.
+    match import(system, dest) {
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+            ) =>
+        {
+            Ok(())
+        }
+        result => result,
+    }
 }
 
 pub(super) fn import(source: &Path, dest: &Path) -> io::Result<()> {
@@ -91,8 +99,8 @@ fn imports_pinned_component_from_a_universal_file() -> io::Result<()> {
     .flat_map(u32::to_be_bytes)
     .collect();
     fat.extend_from_slice(&pinned);
-    fs::write(source, fat)?;
-    prepare(&dest)?;
+    fs::write(&source, fat)?;
+    prepare(&dest, &source)?;
     assert_eq!(fs::read(dest)?, pinned);
     Ok(())
 }
@@ -109,14 +117,19 @@ fn import_checks_bounds_and_hash_before_writing() -> io::Result<()> {
     assert!(intel_slice(&fat).is_none());
     fat.extend_from_slice(b"test");
     assert_eq!(intel_slice(&fat), Some(&b"test"[..]));
+    let system = dir.path().join("system");
+    prepare(&dest, &system)?;
+    fs::write(&system, &fat)?;
+    prepare(&dest, &system)?;
+    assert!(!dest.exists());
     fs::write(&source, fat)?;
     assert_eq!(
-        prepare(&dest).unwrap_err().kind(),
+        prepare(&dest, &system).unwrap_err().kind(),
         io::ErrorKind::InvalidData
     );
     assert!(!dest.exists());
     fs::write(&dest, b"existing")?;
-    prepare(&dest)?;
+    prepare(&dest, &system)?;
     assert_eq!(fs::read(dest)?, b"existing");
     Ok(())
 }

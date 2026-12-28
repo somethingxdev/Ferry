@@ -6,4 +6,4 @@ If private reporting is unavailable, contact the maintainer privately before sha
 
 Never send passwords, verification codes, developer tokens, signing keys, provisioning profiles, Apple IDs, device identifiers, pairing records, vault files, IPA files or raw logs.
 
-Only the latest beta is maintained. Check the SHA-256 of your download against the release notes. The Windows build is unsigned and the macOS build is ad hoc signed. Neither archive contains CoreADI.
+Only the latest beta is maintained. Check the SHA-256 of your download against the release notes. The Windows build is unsigned and the macOS build is ad hoc signed. Neither build contains CoreADI. Ferry asks before downloading it from the third-party host `sharebin.eu` and verifies the pinned SHA-256 before saving it.

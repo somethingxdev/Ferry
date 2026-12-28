@@ -32,7 +32,6 @@ fn done(label: &'static str) -> Button {
 }
 
 impl Ferry {
-    #[cfg(windows)]
     pub(super) fn download_dialog(&self, w: &mut Window, cx: &mut Context<Self>) {
         let title = self.t("Download CoreADI?", "Скачать CoreADI?");
         let text = self.t(
