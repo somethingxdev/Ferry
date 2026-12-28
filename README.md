@@ -1,22 +1,40 @@
+> [!IMPORTANT]
+> **Ferry is in beta.** The macOS build has only been tested in GitHub Actions. We haven't verified the interface or iPhone installation and renewal on a Mac yet. [Mac testing guide](#testing-on-a-mac)
+
 ![Ferry — IPA signing and renewal for iPhone](preview/cover.svg)
 
-[Руководство для Windows](WINDOWS.ru.md) · [Settings](preview/settings.png) · [Build from source](#build-from-source)
+[Downloads](https://github.com/somethingxdev/Ferry/releases/tag/v0.1.0) · [Руководство для Windows](WINDOWS.ru.md) · [Build from source](#build-from-source) · [Report a bug](https://github.com/somethingxdev/Ferry/issues/new/choose)
 
 Ferry signs an IPA on your computer, installs it on your iPhone and keeps track of when the signature expires. Each phone has its own app list and renewal settings. The native Rust interface follows your system theme and supports English and Russian.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="preview/dark.png">
-  <img src="preview/light.png" width="690" alt="Ferry on Windows showing the IPA picker, sign-in form and expiry dates for sample apps">
-</picture>
-
-## 0.1.0 preview
-
 | Platform | Status | Requirements |
 | --- | --- | --- |
-| Windows x64 | Built and tested locally | Direct3D 11 and Apple Devices |
-| macOS 14+ · Apple Silicon | Experimental port, pending device testing | Finder pairing, Keychain access |
+| [Windows x64](https://github.com/somethingxdev/Ferry/releases/download/v0.1.0/Ferry-0.1.0-Windows-x64.zip) | Tested locally | Direct3D 11 and Apple Devices |
+| [macOS 14+ · Apple Silicon](https://github.com/somethingxdev/Ferry/releases/download/v0.1.0/Ferry-0.1.0-macOS-arm64.zip) | Experimental, needs device testing | Finder pairing and Keychain access |
 
-Both platforms need a separately supplied Apple component for sign-in. **CoreADI is not included.** Use only files you are authorized to use. The preview has no publisher signature or Apple notarization.
+**Before signing in:** Ferry needs a specific Apple component, CoreADI. It is not included. You can test launch, device detection, the IPA picker and settings without it. Use only files you are authorized to use.
+
+### First launch
+
+Compare your ZIP's SHA-256 with the [release notes](https://github.com/somethingxdev/Ferry/releases/tag/v0.1.0) using `Get-FileHash` on Windows or `shasum -a 256` on macOS.
+
+- **Windows:** Extract the entire ZIP into a writable folder. Keep `anisette-server.exe` beside `Ferry.exe`. The executables are unsigned.
+- **Mac:** Extract the ZIP and move `Ferry.app` to Applications. This build is ad hoc signed and has no Apple notarization. If macOS cannot verify the developer, read [Apple's instructions](https://support.apple.com/102445). Stop if macOS reports damage or malware. No system-wide security changes are necessary.
+
+### CoreADI setup
+
+At sign-in Ferry looks for `CoreADI-26.x86_64`. If absent, it imports the Intel slice of a local `adid` file after checking its SHA-256. It never downloads this component or overwrites an existing copy.
+
+| Platform | Where to put `adid` or `CoreADI-26.x86_64` |
+| --- | --- |
+| Windows | Next to `Ferry.exe` |
+| macOS | `~/Library/Application Support/Ferry/` (create the folder if needed) |
+
+On macOS Ferry also checks the system copy at `/System/Library/PrivateFrameworks/CoreADI.framework/Versions/A/adid` when no local file is supplied. Only the matching **macOS 26.7.1 (25G241)** x86_64 component works. A different build, an ARM-only file or an iTunes DLL will fail verification. If you have an authorized copy of that macOS build, use its `adid` file. [Upstream component details](https://github.com/fdkevin0/anisette-server-rs/blob/f79e7f43e3bdc27815588d760df126802adbd799/assets/manifests/macos-26.json).
+
+### Testing on a Mac
+
+Start without signing in. Check that the window opens, the menu bar icon restores it and an unlocked, trusted iPhone appears when connected over USB. Try switching languages, then quit from the menu bar. [Send feedback](https://github.com/somethingxdev/Ferry/issues/new/choose) with your macOS version, chip, iOS version and any error code. Omit your Apple ID, device identifiers, private paths and logs.
 
 ## Install an app
 
@@ -44,10 +62,12 @@ Use Git and rustup with the pinned [Rust toolchain](rust-toolchain.toml). Run co
 
 **Windows** — Install Visual Studio C++ Build Tools, Windows SDK, Clang, CMake and Ninja. Place `CoreADI-26.x86_64` in the parent directory. Run `.\build.ps1` in PowerShell. It writes `Ferry.exe` and the helper to that directory. [Detailed instructions](WINDOWS.ru.md#повторная-сборка).
 
-**macOS** — Install Xcode with the Metal toolchain, CMake and Ninja. Run `bash build-macos.sh` on Apple Silicon. The script builds the helper, runs tests and packages an ad hoc signed `dist/Ferry.app`. Place `CoreADI-26.x86_64` in `~/Library/Application Support/Ferry/` before signing in.
+**macOS** — Install Xcode with the Metal toolchain, CMake and Ninja. Run `bash build-macos.sh` on Apple Silicon. The script builds the helper, runs tests and packages an ad hoc signed app in `dist/Ferry-0.1.0-macOS-arm64.zip`.
 
 Expected component: x86_64 slice of `CoreADI.framework/Versions/A/adid` from macOS 26.7.1 (25G241). SHA-256: `4b6b320f08edcf5d65ed1141399b76a8d9323fee2045c577c5d2f30f35a5dae1`.
 
 ### Components
 
 [GPUI](https://github.com/zed-industries/gpui) and [GPUI Kit](https://github.com/longbridge/gpui-kit) provide the interface. [isideload](https://github.com/nab138/isideload) handles signing. Ferry uses a [patched copy of idevice](vendor/idevice-0.1.69/LICENSE.txt) for device communication and builds [anisette-server-rs](https://github.com/fdkevin0/anisette-server-rs/tree/f79e7f43e3bdc27815588d760df126802adbd799) as a separate GPL-2.0-only executable.
+
+Ferry's own code is [MIT licensed](LICENSE). The [Anisette patch](anisette-v3.patch) is GPL-2.0-only, like the helper. It restricts the server to loopback V3 and removes the V1 HTTP client from the release dependency graph. The [release](https://github.com/somethingxdev/Ferry/releases/tag/v0.1.0) includes the modified helper source and dependency notices. Apple retains its rights to CoreADI. Ferry is independent of Apple.
