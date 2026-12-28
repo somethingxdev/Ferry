@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 76">
+  <path fill="#161616" d="M2 32 46 37 60 49 75 37 118 26 89 66 35 70Z"/>
+  <path fill="#aaa" d="M27 50 58 3 94 44 58 59Z"/>
+  <path fill="#666" d="M58 3 94 44 61 60Z"/>
+  <path fill="#202020" d="M2 32 90 66 35 70Z"/>
+  <path fill="#555" d="M118 26 35 70 89 66Z"/>
+  <path fill="#161616" d="M118 26 64 68 89 66Z"/>
+  <path fill="none" stroke="#fafafa" stroke-width="2" d="m35 70 83-44M58 3 60 56"/>
+</svg>
