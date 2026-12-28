@@ -4,9 +4,9 @@ Push-Location $PSScriptRoot
 try {
     if (!(Test-Path ..\anisette-server.exe)) { & .\build-helper.ps1 }
     . .\windows-paths.ps1
-    cargo test --release --locked --quiet
+    cargo test --release --locked
     if ($LASTEXITCODE) { throw 'Tests failed' }
-    cargo build --release --locked --quiet
+    cargo build --release --locked
     if ($LASTEXITCODE) { throw 'Build failed' }
     $target = (cargo metadata --locked --format-version 1 --no-deps | ConvertFrom-Json).target_directory
     if ($LASTEXITCODE -or !$target) { throw 'Cannot locate build output' }

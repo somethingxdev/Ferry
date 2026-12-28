@@ -28,10 +28,10 @@ try {
     if ($LASTEXITCODE -or ($deps -match '^(reqwest|sync_wrapper|ring|aws-lc-sys) ')) {
         throw 'Unexpected dependency in V3 helper'
     }
-    cargo --config 'profile.release.strip=true' build --locked --release --target-dir target --quiet
+    cargo --config 'profile.release.strip=true' build --locked --release --target-dir ../anisette-release
     if ($LASTEXITCODE) { throw 'Anisette build failed' }
-    Copy-Item .\target\release\anisette-server.exe $runtime -Force
-    (Get-FileHash .\target\release\anisette-server.exe).Hash.ToLowerInvariant() | Set-Content (Join-Path $PSScriptRoot 'helper.sha256') -Encoding Ascii
+    Copy-Item ..\anisette-release\release\anisette-server.exe $runtime -Force
+    (Get-FileHash ..\anisette-release\release\anisette-server.exe).Hash.ToLowerInvariant() | Set-Content (Join-Path $PSScriptRoot 'helper.sha256') -Encoding Ascii
 } finally {
     $env:PATH = $oldPath
     $env:CARGO_ENCODED_RUSTFLAGS = $oldFlags

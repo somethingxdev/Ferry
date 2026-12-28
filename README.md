@@ -9,14 +9,14 @@ Ferry signs an IPA on your computer, installs it on your iPhone and keeps track 
 
 | Platform | Status | Requirements |
 | --- | --- | --- |
-| [Windows x64 · Ferry.exe](https://github.com/somethingxdev/Ferry/releases/download/v0.1.3/Ferry.exe) | Tested locally | Direct3D 11 and Apple Devices |
-| [macOS 14+ · Apple Silicon](https://github.com/somethingxdev/Ferry/releases/download/v0.1.3/Ferry-0.1.3-macOS-arm64.zip) | Experimental, needs device testing | Finder pairing and Keychain access |
+| [Windows x64 · Ferry.exe](https://github.com/somethingxdev/Ferry/releases) | Tested locally | Direct3D 11 and Apple Devices |
+| [macOS 14+ · Apple Silicon ZIP](https://github.com/somethingxdev/Ferry/releases) | Experimental, needs device testing | Finder pairing and Keychain access |
 
-**Before signing in:** Windows requires CoreADI. Starting with 0.1.3, Ferry on Mac uses Apple's AOSKit directly. Older Mac releases use the CoreADI helper.
+**Before signing in:** Windows requires CoreADI. The Mac source build uses Apple's AOSKit directly. Mac releases through 0.1.2 use the CoreADI helper.
 
 ### First launch
 
-Compare the file's SHA-256 with the [release notes](https://github.com/somethingxdev/Ferry/releases/tag/v0.1.3) using `Get-FileHash` on Windows or `shasum -a 256` on macOS.
+Compare the file's SHA-256 with the [release notes](https://github.com/somethingxdev/Ferry/releases) using `Get-FileHash` on Windows or `shasum -a 256` on macOS.
 
 - **Windows:** Quit any older version from the tray, then open `Ferry.exe`. It contains the Anisette helper, which Ferry starts in the background when needed. The Windows build is unsigned.
 - **Mac:** Extract the ZIP and move `Ferry.app` to Applications. This build is ad hoc signed and has no Apple notarization. If macOS cannot verify the developer, read [Apple's instructions](https://support.apple.com/102445). Stop if macOS reports damage or malware. No system-wide security changes are necessary.
@@ -65,7 +65,7 @@ Use Git and rustup with the pinned [Rust toolchain](rust-toolchain.toml). Run co
 
 **macOS** — Install Xcode with the Metal toolchain, CMake and Ninja. Run `bash build-macos.sh` on Apple Silicon. The script runs tests and packages an ad hoc signed app in `dist/`.
 
-**Releases** — Run [Ferry beta](.github/workflows/release.yml) manually for test builds. Pushing a new `vX.Y.Z` tag matching the version in `Cargo.toml` publishes a pre-release after both platforms pass. The release includes SHA-256 checksums, license notices and source for the modified helper.
+**Releases** — Run [Ferry beta](.github/workflows/release.yml) on `main`. If the current version already has a tag, the workflow commits the next patch version before building. Leave **Publish release** off to test first. To publish those exact files, run the workflow again on the same commit, check **Publish release** and paste the successful run ID from the Actions URL into **reuse**. Both native builds are skipped. With an empty ID, publication follows a fresh build and tests. Pushing a matching new version tag still builds and publishes automatically.
 
 Windows component: x86_64 slice of `CoreADI.framework/Versions/A/adid` from macOS 26.7.1 (25G241). SHA-256: `4b6b320f08edcf5d65ed1141399b76a8d9323fee2045c577c5d2f30f35a5dae1`.
 
