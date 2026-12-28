@@ -188,6 +188,10 @@ pub fn reason(error: &Report, fallback: &'static str) -> &'static str {
         .map(|r| r.format_current_context().to_string().to_lowercase())
         .collect::<Vec<_>>()
         .join("\n");
+    #[cfg(target_os = "macos")]
+    if detail.contains("aoskit") {
+        return crate::LOCAL;
+    }
     for http in error.iter_downcast_context::<reqwest::Error>() {
         #[cfg(test)]
         println!("HTTP status={:?}", http.status());
@@ -378,7 +382,7 @@ fn sign_and_install_errors_redact_private_details() {
     assert!(!session_expired(&other));
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 #[tokio::test]
 #[ignore = "Contacts Apple's provisioning service without Apple ID or iPhone data"]
 async fn apple_preflight() -> Result<(), &'static str> {

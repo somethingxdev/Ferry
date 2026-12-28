@@ -32,6 +32,7 @@ fn done(label: &'static str) -> Button {
 }
 
 impl Ferry {
+    #[cfg(windows)]
     pub(super) fn download_dialog(&self, w: &mut Window, cx: &mut Context<Self>) {
         let title = self.t("Download CoreADI?", "Скачать CoreADI?");
         let text = self.t(
@@ -349,7 +350,7 @@ impl Ferry {
                 .child(body(cx)
                 .child(t("Apple receives sign-in data, your device name and ID, and app registration details. Ferry signs the IPA on this computer and never saves your password.",
                     "Apple получает данные входа, имя и идентификатор устройства, сведения о приложении для регистрации. Ferry подписывает IPA на этом компьютере и не сохраняет пароль."))
-                .child(if cfg!(target_os="macos") {t("A key in Keychain protects your signing key, Anisette data, history and settings. Auto-renew also saves your Apple ID and developer token.","Ключ в Связке ключей защищает ключ подписи, данные Anisette, историю и настройки. Автопродление также сохраняет Apple ID и токен разработчика.")} else {t("Windows DPAPI protects your signing key, local Anisette data, history and settings. Auto-renew also saves your Apple ID and developer token. Programs running as you can read this data.",
+                .child(if cfg!(target_os="macos") {t("AOSKit provides this Mac’s device ID to Apple. Keychain protects the signing key, history and settings. Auto-renew also saves your Apple ID and developer token.","Ferry получает идентификатор Mac из AOSKit и передаёт его Apple. Связка ключей защищает ключ подписи, историю и настройки. Автопродление также сохраняет Apple ID и токен разработчика.")} else {t("Windows DPAPI protects your signing key, local Anisette data, history and settings. Auto-renew also saves your Apple ID and developer token. Programs running as you can read this data.",
                     "Windows DPAPI защищает ключ подписи, данные локального Anisette, историю и настройки. Автопродление также сохраняет Apple ID и токен. Программы с вашими правами могут прочитать эти данные.")})
                 .child(t("Ferry checks apps and profiles on your iPhone. Renewal needs the original IPA and USB or Wi-Fi. Closing the window keeps Ferry running. Choose Quit from the Ferry icon to stop it.",
                     "Ferry сверяет приложения и профили на iPhone. Для продления нужны исходный IPA и USB или Wi-Fi. Крестик скрывает окно. Для выхода выберите «Выйти» в меню значка Ferry.")))
@@ -384,8 +385,8 @@ impl Ferry {
             )
         } else {
             (self.t("Clear local data?","Удалить локальные данные?"),
-              self.t("This clears history and tokens for all iPhones, the signing key and Anisette data from the shared vault. Language and renewal timing reset. You may need a new certificate. Apps stay installed.",
-                  "Из общего хранилища удалятся история и токены всех iPhone, ключ подписи и данные Anisette. Язык и срок автопродления сбросятся. Может понадобиться новый сертификат. Приложения останутся на устройствах.").to_owned(),
+              self.t("This clears Ferry’s local data, including history and tokens for all iPhones and the signing key. Language and renewal timing reset. You may need a new certificate. Apps stay installed.",
+                  "Из хранилища Ferry удалятся история и токены всех iPhone, ключ подписи и другие локальные данные. Язык и срок автопродления сбросятся. Может понадобиться новый сертификат. Приложения останутся на устройствах.").to_owned(),
              self.t("Clear data","Удалить данные"))
         };
         let cancel = self.t("Cancel", "Отмена");

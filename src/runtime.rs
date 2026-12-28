@@ -59,29 +59,17 @@ pub(super) async fn prepare(
     let adi = cache.join(COMPONENT);
     let target = adi.clone();
     let source = app_dir.to_owned();
-    #[cfg(windows)]
     let cache = cache.to_owned();
     let exe = tokio::task::spawn_blocking(move || {
-        #[cfg(target_os = "macos")]
-        {
-            coreadi::prepare(
-                &target,
-                Path::new("/System/Library/PrivateFrameworks/CoreADI.framework/Versions/A/adid"),
-            )?;
-            Ok(source.join("anisette-server"))
-        }
-        #[cfg(windows)]
-        {
-            if !target.try_exists()? {
-                for path in [source.join(COMPONENT), source.join("adid")] {
-                    if path.try_exists()? {
-                        coreadi::import(&path, &target)?;
-                        break;
-                    }
+        if !target.try_exists()? {
+            for path in [source.join(COMPONENT), source.join("adid")] {
+                if path.try_exists()? {
+                    coreadi::import(&path, &target)?;
+                    break;
                 }
             }
-            unpack(&cache)
         }
+        unpack(&cache)
     })
     .await
     .map_err(|_| STORAGE)?

@@ -1,5 +1,5 @@
 > [!IMPORTANT]
-> **Ferry is in beta.** The macOS build has only been tested in GitHub Actions. We haven't verified the interface or iPhone installation and renewal on a Mac yet. [Mac testing guide](#testing-on-a-mac)
+> **Ferry is in beta.** The native Mac sign-in path is experimental. We haven't verified sign-in, installation or renewal on a real Mac yet. [Mac testing guide](#testing-on-a-mac)
 
 ![Ferry — IPA signing and renewal for iPhone](preview/cover.svg)
 
@@ -12,7 +12,7 @@ Ferry signs an IPA on your computer, installs it on your iPhone and keeps track 
 | [Windows x64 · Ferry.exe](https://github.com/somethingxdev/Ferry/releases/download/v0.1.1/Ferry.exe) | Tested locally | Direct3D 11 and Apple Devices |
 | [macOS 14+ · Apple Silicon](https://github.com/somethingxdev/Ferry/releases/download/v0.1.1/Ferry-0.1.1-macOS-arm64.zip) | Experimental, needs device testing | Finder pairing and Keychain access |
 
-**Before signing in:** Ferry needs a specific Apple component, CoreADI. It is not included. You can test launch, device detection, the IPA picker and settings without it. Use only files you are authorized to use.
+**Before signing in:** Windows requires CoreADI. The Mac source build uses Apple's AOSKit directly. Previously released Mac builds through 0.1.2 still use the CoreADI helper.
 
 ### First launch
 
@@ -21,22 +21,19 @@ Compare the file's SHA-256 with the [release notes](https://github.com/something
 - **Windows:** Quit any older version from the tray, then open `Ferry.exe`. It contains the Anisette helper, which Ferry starts in the background when needed. The Windows build is unsigned.
 - **Mac:** Extract the ZIP and move `Ferry.app` to Applications. This build is ad hoc signed and has no Apple notarization. If macOS cannot verify the developer, read [Apple's instructions](https://support.apple.com/102445). Stop if macOS reports damage or malware. No system-wide security changes are necessary.
 
-### CoreADI setup
+### CoreADI setup (Windows)
 
-Ferry checks its cache and local files first. On Mac it also checks the system component. If no compatible system copy or local file is available, a manual install or renewal asks permission to download 3.5 MiB from [the third-party mirror used by Anisette](https://github.com/fdkevin0/anisette-server-rs/blob/f79e7f43e3bdc27815588d760df126802adbd799/assets/README.md#macos-coreadi-26x86_64). The site `sharebin.eu` sees your IP address. Ferry sends no sign-in, device or IPA data to it. Declining stops the operation before sign-in. Background renewal never starts this download.
+Ferry checks its cache and local files first. If no compatible local file is available, a manual install or renewal asks permission to download 3.5 MiB from [the third-party mirror used by Anisette](https://github.com/fdkevin0/anisette-server-rs/blob/f79e7f43e3bdc27815588d760df126802adbd799/assets/README.md#macos-coreadi-26x86_64). The site `sharebin.eu` sees your IP address. Ferry sends no sign-in, device or IPA data to it. Declining stops the operation before sign-in. Background renewal never starts this download.
 
-Ferry checks the size and pinned SHA-256 before saving CoreADI in `%LOCALAPPDATA%\local.myloader.desktop\runtime` on Windows or `~/Library/Application Support/Ferry/` on Mac. It checks both the helper and CoreADI before launch. If verification fails, quit Ferry and move the affected file aside. Leave the account vault intact.
+Ferry checks the size and pinned SHA-256 before saving CoreADI in `%LOCALAPPDATA%\local.myloader.desktop\runtime`. It checks both the helper and CoreADI before launch. If verification fails, quit Ferry and move the affected file aside. Leave the account vault intact.
 
-**Optional manual setup:** Ferry can import the Intel slice from a local `adid` file. Existing copies are never overwritten.
-
-| Platform | Where to put `adid` or `CoreADI-26.x86_64` |
-| --- | --- |
-| Windows | Next to `Ferry.exe` |
-| macOS | `~/Library/Application Support/Ferry/` (create the folder if needed) |
-
-On macOS Ferry also checks the system copy at `/System/Library/PrivateFrameworks/CoreADI.framework/Versions/A/adid` when no local file is supplied. Only the matching **macOS 26.7.1 (25G241)** x86_64 component works. A different build, an ARM-only file or an iTunes DLL will fail verification. If you have an authorized copy of that macOS build, use its `adid` file. [Upstream component details](https://github.com/fdkevin0/anisette-server-rs/blob/f79e7f43e3bdc27815588d760df126802adbd799/assets/manifests/macos-26.json).
+**Optional manual setup:** Put an authorized copy of `adid` or `CoreADI-26.x86_64` next to `Ferry.exe`. Ferry can import the Intel slice from `adid`. Only the matching **macOS 26.7.1 (25G241)** x86_64 component works. [Upstream component details](https://github.com/fdkevin0/anisette-server-rs/blob/f79e7f43e3bdc27815588d760df126802adbd799/assets/manifests/macos-26.json).
 
 ### Testing on a Mac
+
+The native build uses the private AOSKit framework for installation, reauthentication and renewal. It ignores old CoreADI files and never falls back to a remote Anisette server. Apple can restrict the API, particularly on macOS 27. Error **A19** means that Ferry could not obtain the system data. Report the OS build and error code; leave system protections enabled.
+
+After building from source, run `cargo test --locked --release native_headers_without_login -- --ignored` to check the native provider without entering an Apple ID. This checks local data availability only. Test sign-in, 2FA and renewal separately.
 
 Start without signing in. Check that the window opens, the menu bar icon restores it and an unlocked, trusted iPhone appears when connected over USB. Try switching languages, then quit from the menu bar. [Send feedback](https://github.com/somethingxdev/Ferry/issues/new/choose) with your macOS version, chip, iOS version and any error code. Omit your Apple ID, device identifiers, private paths and logs.
 
@@ -56,7 +53,7 @@ Auto-renew is off by default. Choose **24, 48 or 72 hours** before expiry in Set
 
 ## Privacy
 
-Signing runs locally. Apple receives authentication, device and app registration details. Ferry never saves your password. Auto-renew stores your Apple ID and developer session token. Windows uses DPAPI; the Mac port encrypts local records with a key stored in Keychain. The local Anisette helper listens on a loopback port accessible to other local processes.
+Signing runs locally. Apple receives authentication, device and app registration details, including the Mac device ID when using AOSKit. Ferry never saves your password. Auto-renew stores your Apple ID and developer session token. Windows uses DPAPI and runs an Anisette helper on a loopback port accessible to other local processes. The Mac build encrypts local records with a key stored in Keychain.
 
 The Windows development build renewed one profile over USB without reinstalling the IPA. Wireless renewal, scheduled renewal on a real phone and launch beyond the previous expiry still need verification. The dependency tree includes `rsa 0.9.10` ([RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html)).
 
@@ -66,11 +63,13 @@ Use Git and rustup with the pinned [Rust toolchain](rust-toolchain.toml). Run co
 
 **Windows** — Install Visual Studio C++ Build Tools, Windows SDK, Clang, CMake and Ninja. Run `.\build.ps1` in PowerShell. It builds the helper and embeds it in `..\Ferry.exe`. CoreADI is not needed to compile. [Detailed instructions](WINDOWS.ru.md#повторная-сборка).
 
-**macOS** — Install Xcode with the Metal toolchain, CMake and Ninja. Run `bash build-macos.sh` on Apple Silicon. The script builds the helper, runs tests and packages an ad hoc signed app in `dist/`.
+**macOS** — Install Xcode with the Metal toolchain, CMake and Ninja. Run `bash build-macos.sh` on Apple Silicon. The script runs tests and packages an ad hoc signed app in `dist/`.
 
 **Releases** — Run [Ferry beta](.github/workflows/release.yml) manually for test builds. Pushing a new `vX.Y.Z` tag matching the version in `Cargo.toml` publishes a pre-release after both platforms pass. The release includes SHA-256 checksums, license notices and source for the modified helper.
 
-Expected component: x86_64 slice of `CoreADI.framework/Versions/A/adid` from macOS 26.7.1 (25G241). SHA-256: `4b6b320f08edcf5d65ed1141399b76a8d9323fee2045c577c5d2f30f35a5dae1`.
+Windows component: x86_64 slice of `CoreADI.framework/Versions/A/adid` from macOS 26.7.1 (25G241). SHA-256: `4b6b320f08edcf5d65ed1141399b76a8d9323fee2045c577c5d2f30f35a5dae1`.
+
+The vendored [isideload 1.0.2](https://crates.io/crates/isideload/1.0.2) sources ([MIT](licenses/fallback/isideload.txt), crate SHA-256 `2fcbbe9e7027fc94abfc89d6e8d74c10c0fd9e4d77c767fd98102b69ac37e3dd`) add [one constructor](isideload-1.0.2.patch) for the native provider.
 
 ### Components
 

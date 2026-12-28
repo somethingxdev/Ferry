@@ -1,0 +1,23 @@
+--- a/src/anisette/mod.rs
++++ b/src/anisette/mod.rs
+@@ -32,2 +32,20 @@
+ impl AnisetteData {
++    /// Build a fresh response from a native Anisette provider.
++    pub fn from_native(
++        machine_id: String,
++        one_time_password: String,
++        device_unique_identifier: String,
++        routing_info: String,
++    ) -> Self {
++        Self {
++            machine_id,
++            one_time_password,
++            device_unique_identifier,
++            routing_info,
++            _device_description: String::new(),
++            _local_user_id: String::new(),
++            generated_at: SystemTime::now(),
++        }
++    }
++
+     pub fn get_headers(&self) -> HashMap<String, String> {

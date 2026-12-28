@@ -91,7 +91,9 @@ jobs:
           - **Windows x64:** Download just `Ferry.exe`. Quit any older copy from the tray first. Apple Devices is required. The EXE is unsigned.
           - **Apple Silicon, macOS 14+:** Extract the macOS ZIP and move `Ferry.app` to Applications. Ad hoc signed, without notarization.
 
-          Ferry starts Anisette locally. If no compatible CoreADI is available, a manual install or renewal asks before downloading the Apple component from `sharebin.eu`. This third-party host sees your IP address. Ferry sends no account or phone details to it and verifies the file before use. Use only components you are authorized to use.
+          On Mac, Ferry uses the private macOS AOSKit framework. Apple receives the Mac device ID. If macOS restricts access (including on some macOS 27 systems), sign-in may fail with A19. No external Anisette service or CoreADI download is used on Mac.
+
+          On Windows, Ferry starts Anisette locally. If no compatible CoreADI is available, a manual install or renewal asks before downloading the Apple component from `sharebin.eu`. This third-party host sees your IP address. Ferry sends no account or phone details to it and verifies the file before use. Use only components you are authorized to use.
 
           **SHA-256**
           ```

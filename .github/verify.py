@@ -21,15 +21,20 @@ if sys.platform == "win32":
         raise ValueError("Expected Windows x64 GUI executable")
     if app.count(helper) != 1:
         raise ValueError("Expected one embedded helper")
+    if b"Ferry requires --v3-only" not in helper or hashlib.sha256(helper).hexdigest().encode() not in app:
+        raise ValueError("Helper or pinned digest mismatch")
 else:
     with ZipFile(f"dist/Ferry-{version}-macOS-arm64.zip") as archive:
         info = plistlib.loads(archive.read("Ferry.app/Contents/Info.plist"))
         if info["CFBundleVersion"] != version or info["CFBundleIdentifier"] != "local.myloader.desktop":
             raise ValueError("Unexpected Mac bundle")
-        app, helper = (archive.read("Ferry.app/Contents/MacOS/" + name)
-                       for name in ("Ferry", "anisette-server"))
-        if any(binary[:8] != bytes.fromhex("cffaedfe0c000001") for binary in (app, helper)):
+        app = archive.read("Ferry.app/Contents/MacOS/Ferry")
+        if app[:8] != bytes.fromhex("cffaedfe0c000001"):
             raise ValueError("Expected Apple Silicon executables")
+        if any(Path(name).name == "anisette-server" for name in archive.namelist()):
+            raise ValueError("Unexpected helper in Mac app")
+        if b"AOSKit.framework" not in app or b"https://sharebin.eu/files/" in app:
+            raise ValueError("Expected native Mac Anisette provider")
     for path in Path("dist").glob("*.zip"):
         with ZipFile(path) as archive:
             if archive.testzip() or any(Path(n).name in ("adid", "CoreADI-26.x86_64") for n in archive.namelist()):
@@ -37,6 +42,4 @@ else:
 
 if b"local.myloader.desktop" not in app or b"local.ferry.bench060" in app or b"--demo" in app:
     raise ValueError("Expected a production build")
-if b"Ferry requires --v3-only" not in helper or hashlib.sha256(helper).hexdigest().encode() not in app:
-    raise ValueError("Helper or pinned digest mismatch")
-print("Verified Ferry", version, "helper SHA-256:", hashlib.sha256(helper).hexdigest())
+print("Verified Ferry", version, sys.platform)

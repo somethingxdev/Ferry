@@ -37,6 +37,7 @@ pub enum Event {
     Wifi(ResultUi<()>),
     Verify(oneshot::Sender<String>),
     Reauth(String, oneshot::Sender<Option<zeroize::Zeroizing<String>>>),
+    #[cfg(windows)]
     DownloadCoreAdi(oneshot::Sender<()>),
     Stage(String),
     Batch(usize, String),
@@ -76,6 +77,7 @@ struct Ferry {
     reauth_password: Entity<InputState>,
     reply: Option<oneshot::Sender<String>>,
     reauth: Option<oneshot::Sender<Option<zeroize::Zeroizing<String>>>>,
+    #[cfg(windows)]
     download: Option<oneshot::Sender<()>>,
     auto: bool,
     manual: bool,
@@ -270,6 +272,7 @@ impl Ferry {
             reauth_password,
             reply: None,
             reauth: None,
+            #[cfg(windows)]
             download: None,
             auto: false,
             manual: false,
@@ -385,6 +388,7 @@ impl Ferry {
             }
             Event::Hide => {
                 self.hidden = true;
+                #[cfg(windows)]
                 self.download.take();
                 self.clear_password(w, cx);
                 self.answer(false, w, cx);
@@ -475,6 +479,7 @@ impl Ferry {
                 self.reauth = Some(reply);
                 self.reauth_dialog(&email, w, cx);
             }
+            #[cfg(windows)]
             Event::DownloadCoreAdi(reply) => {
                 if self.manual
                     && self.background.is_none()

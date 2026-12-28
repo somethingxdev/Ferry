@@ -1,4 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+#[cfg(any(test, target_os = "macos"))]
+mod anisette;
+#[cfg(windows)]
 mod coreadi;
 mod desktop;
 mod devices;
@@ -7,11 +10,14 @@ mod inventory;
 mod ipa;
 mod messages;
 mod profile;
+#[cfg(windows)]
 mod runtime;
 mod ui;
 mod vault;
+#[cfg(windows)]
+use isideload::anisette::remote_v3::RemoteV3AnisetteProvider;
 use isideload::{
-    anisette::remote_v3::RemoteV3AnisetteProvider,
+    anisette::AnisetteProvider,
     auth::apple_account::{
         AppToken, AppleAccount, TwoFactorCallbackParams, TwoFactorCallbackResponse,
     },
@@ -30,9 +36,8 @@ use isideload::{
     },
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, path::PathBuf, process::Stdio, sync::Arc, time::Duration};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{
-    io::{AsyncBufReadExt, BufReader},
     sync::{Mutex, mpsc, oneshot},
     time::timeout,
 };
@@ -49,7 +54,8 @@ const SAVE: &str = "Не удалось прочитать или обновит
 const LOCAL: &str =
     "A12 · Не удалось запустить Anisette. Проверьте разрешения Windows на запуск приложения.";
 #[cfg(target_os = "macos")]
-const LOCAL: &str = "Не удалось запустить Anisette. Проверьте CoreADI-26.x86_64 в ~/Library/Application Support/Ferry.";
+const LOCAL: &str =
+    "A19 · macOS не предоставила данные Anisette через AOSKit. Вход на этом Mac недоступен.";
 #[cfg(windows)]
 const DEVICE: &str =
     "Подключите iPhone, разблокируйте его и подтвердите доверие в Apple Devices или iTunes.";
@@ -204,20 +210,15 @@ async fn browse() -> Option<PathBuf> {
         .await
         .map(|p| p.path().to_owned())
 }
+#[cfg(windows)]
 async fn local_helper(app: Option<&App>) -> ResultUi<(tokio::process::Child, String)> {
     let data = desktop::local_data().map_err(|_| LOCAL)?;
-    #[cfg(windows)]
     let cache = data.join(ID).join("runtime");
-    #[cfg(target_os = "macos")]
-    let cache = data.join(if cfg!(feature = "sandbox") {
-        ID
-    } else {
-        "Ferry"
-    });
     let (exe, adi) = runtime::prepare(&runtime_dir()?, &cache, app.map(|a| &a.events)).await?;
     start_helper(&exe, &adi).await
 }
 
+#[cfg(windows)]
 fn runtime_dir() -> ResultUi<PathBuf> {
     #[cfg(any(debug_assertions, test))]
     return Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".."));
@@ -229,19 +230,19 @@ fn runtime_dir() -> ResultUi<PathBuf> {
         .ok_or(LOCAL)
 }
 
+#[cfg(windows)]
 async fn start_helper(
     exe: &std::path::Path,
     adi: &std::path::Path,
 ) -> ResultUi<(tokio::process::Child, String)> {
     use sha2::{Digest, Sha256};
-    #[cfg(windows)]
-    use std::os::windows::fs::OpenOptionsExt;
+    use std::{os::windows::fs::OpenOptionsExt, process::Stdio};
+    use tokio::io::{AsyncBufReadExt, BufReader};
     let verify = |path: &std::path::Path,
                   expected: &str,
                   changed: &'static str|
      -> ResultUi<std::fs::File> {
         let mut options = std::fs::File::options();
-        #[cfg(windows)]
         options.share_mode(1);
         let mut file = options.read(true).open(path).map_err(|_| LOCAL)?;
         let mut hash = Sha256::new();
@@ -262,7 +263,6 @@ async fn start_helper(
         "A14 · Изменился файл CoreADI-26.x86_64. Запуск отменён.",
     )?;
     let mut command = tokio::process::Command::new(exe);
-    #[cfg(windows)]
     command.creation_flags(0x08000000);
     let mut child = command
         .args([
@@ -297,6 +297,7 @@ async fn start_helper(
     Ok((child, format!("http://127.0.0.1:{port}")))
 }
 
+#[cfg(windows)]
 #[tokio::test]
 #[ignore = "Needs local Apple CoreADI"]
 async fn helper_listens_locally_without_login() {
@@ -320,6 +321,7 @@ async fn helper_listens_locally_without_login() {
     child.kill().await.expect("stop helper");
 }
 
+#[cfg(windows)]
 fn local_provider(
     url: &str,
     storage: impl SideloadingStorage + 'static,
@@ -420,12 +422,14 @@ fn batch_reuses_refreshed_sessions_per_apple_id_without_mixing_accounts() {
     assert_eq!(batch.select(None).unwrap().1.token, "fresh-b");
 }
 
-async fn connect_account(state: &App, email: &str, url: &str) -> Result<AppleAccount, String> {
+async fn connect_account(
+    state: &App,
+    email: &str,
+    anisette: impl AnisetteProvider + Send + Sync + 'static,
+) -> Result<AppleAccount, String> {
     let status = |s: &str| {
         let _ = state.events.send(Event::Stage(s.to_owned()));
     };
-    // Windows and macOS ADI snapshots are incompatible.
-    let anisette = local_provider(url, Vault(state.vault.0.join("adi-macos")))?;
     status("Подключение к Apple…");
     let mut account = AppleAccount::builder(email)
         .anisette_provider(anisette)
@@ -624,8 +628,13 @@ async fn run(state: &App, req: Request, batch: Option<&mut Batch>) -> Result<Str
         return Err(LOGIN.into());
     }
     status("Запуск локального Anisette…");
+    #[cfg(windows)]
     let (_worker, url) = local_helper(req.interactive.then_some(state)).await?;
-    let mut account = connect_account(state, &email, &url).await?;
+    #[cfg(windows)]
+    let provider = || local_provider(&url, Vault(state.vault.0.join("adi-macos")));
+    #[cfg(target_os = "macos")]
+    let provider = || -> ResultUi<_> { Ok(anisette::Native) };
+    let mut account = connect_account(state, &email, provider()?).await?;
     let used_saved = saved.is_some();
     let mut reauthed = false;
     let mut session = if let Some((_, token, adsid)) = saved {
@@ -658,7 +667,7 @@ async fn run(state: &App, req: Request, batch: Option<&mut Batch>) -> Result<Str
             else {
                 return Err(diagnosis::sign_error(&e, TEAM));
             };
-            let mut fresh = connect_account(state, &email, &url).await?;
+            let mut fresh = connect_account(state, &email, provider()?).await?;
             session = authenticate(state, &mut fresh, &pass).await?;
             drop(pass);
             reauthed = true;

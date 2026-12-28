@@ -77,10 +77,15 @@ def package(root, group, notices, source):
 
 
 def main():
+    # The Windows executable still embeds the patched GPL helper.
     helper = Path("target/anisette-source")
+    expected = "f79e7f43e3bdc27815588d760df126802adbd799"
+    if not helper.exists():
+        command(".", "git", "clone", "--no-checkout", "https://github.com/fdkevin0/anisette-server-rs.git", str(helper))
+        command(helper, "git", "checkout", "--detach", expected)
     rev = command(helper, "git", "rev-parse", "HEAD").strip()
-    if command(helper, "git", "status", "--porcelain"):
-        raise ValueError("Expected a clean helper checkout")
+    if rev != expected or command(helper, "git", "status", "--porcelain"):
+        raise ValueError("Expected a clean checkout of the pinned Windows helper")
     patch = Path("anisette-v3.patch").resolve()
     version = tomllib.loads(Path("Cargo.toml").read_text())["package"]["version"]
     dist = Path("dist")
@@ -102,6 +107,7 @@ crates/ contains the unmodified runtime dependency archives for both platforms.
             package(Path("."), "Ferry", notices, source)
             package(helper, "Anisette", notices, source)
             notices.write("vendor/idevice-0.1.69/LICENSE.txt", "Ferry/idevice/LICENSE.txt")
+            notices.write("licenses/fallback/isideload.txt", "Ferry/isideload/LICENSE.txt")
             notices.write(helper / "THIRD_PARTY_NOTICES.md", "Anisette/THIRD_PARTY_NOTICES.md")
     finally:
         command(helper, "git", "apply", "--index", "--reverse", str(patch))

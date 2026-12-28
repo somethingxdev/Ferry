@@ -2353,6 +2353,8 @@ name = "ferry"
 version = "0.1.2"
 dependencies = [
  "apple-codesign-quick",
+ "async-trait",
+ "cc",
  "chrono",
  "futures-util",
  "gpui-kit",
@@ -4730,8 +4732,6 @@ checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
 [[package]]
 name = "isideload"
 version = "1.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2fcbbe9e7027fc94abfc89d6e8d74c10c0fd9e4d77c767fd98102b69ac37e3dd"
 dependencies = [
  "aes 0.9.4",
  "aes-gcm",
