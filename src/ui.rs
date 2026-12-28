@@ -35,6 +35,8 @@ pub enum Event {
     Picked(Option<PathBuf>),
     Wifi(ResultUi<()>),
     Verify(oneshot::Sender<String>),
+    #[cfg(windows)]
+    DownloadCoreAdi(oneshot::Sender<()>),
     Stage(String),
     Batch(usize, String),
     Finished(Result<String, String>, bool),
@@ -70,6 +72,8 @@ struct Ferry {
     password: Entity<InputState>,
     code: Entity<InputState>,
     reply: Option<oneshot::Sender<String>>,
+    #[cfg(windows)]
+    download: Option<oneshot::Sender<()>>,
     auto: bool,
     manual: bool,
     background: Option<String>,
@@ -251,6 +255,8 @@ impl Ferry {
             password,
             code,
             reply: None,
+            #[cfg(windows)]
+            download: None,
             auto: false,
             manual: false,
             background: None,
@@ -365,6 +371,8 @@ impl Ferry {
             }
             Event::Hide => {
                 self.hidden = true;
+                #[cfg(windows)]
+                self.download.take();
                 self.clear_password(w, cx);
                 self.answer(false, w, cx);
                 w.close_all_dialogs(cx);
@@ -434,6 +442,17 @@ impl Ferry {
                 desktop::visible(w, true, cx);
                 self.reply = Some(reply);
                 self.verify_dialog(w, cx);
+            }
+            #[cfg(windows)]
+            Event::DownloadCoreAdi(reply) => {
+                if self.manual
+                    && self.background.is_none()
+                    && !self.hidden
+                    && !w.has_active_dialog(cx)
+                {
+                    self.download = Some(reply);
+                    self.download_dialog(w, cx);
+                }
             }
             Event::Wifi(result) => {
                 self.checking = false;

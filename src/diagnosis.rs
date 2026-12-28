@@ -365,7 +365,7 @@ fn sign_and_install_errors_redact_private_details() {
 #[ignore = "Contacts Apple's provisioning service without Apple ID or iPhone data"]
 async fn apple_preflight() -> Result<(), &'static str> {
     use super::*;
-    let (_worker, url) = local_helper().await?;
+    let (_worker, url) = local_helper(None).await?;
     let temp = tempfile::tempdir().map_err(|_| SAVE)?;
     let vault = Vault(temp.path().join("adi-macos"));
     let provider = local_provider(&url, vault.clone())?;

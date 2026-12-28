@@ -5,6 +5,8 @@ use std::{
     path::Path,
 };
 
+pub(super) const SIZE: usize = 3_677_696;
+
 // Accept a thin executable or the x86_64 entry of a universal Mach-O.
 fn intel_slice(bytes: &[u8]) -> Option<&[u8]> {
     let word = |data: &[u8]| Some(u32::from_be_bytes(data.get(..4)?.try_into().ok()?) as usize);
@@ -23,6 +25,7 @@ fn intel_slice(bytes: &[u8]) -> Option<&[u8]> {
     None
 }
 
+#[cfg(any(test, target_os = "macos"))]
 pub fn prepare(dest: &Path) -> io::Result<()> {
     if dest.try_exists()? {
         return Ok(());
@@ -37,7 +40,7 @@ pub fn prepare(dest: &Path) -> io::Result<()> {
     import(&source, dest)
 }
 
-fn import(source: &Path, dest: &Path) -> io::Result<()> {
+pub(super) fn import(source: &Path, dest: &Path) -> io::Result<()> {
     let invalid = io::ErrorKind::InvalidData;
     let meta = fs::symlink_metadata(source)?;
     if !meta.is_file() || meta.len() > 32 * 1024 * 1024 {
@@ -48,19 +51,28 @@ fn import(source: &Path, dest: &Path) -> io::Result<()> {
         .take(meta.len())
         .read_to_end(&mut bytes)?;
     let slice = intel_slice(&bytes).ok_or(invalid)?;
-    if format!("{:x}", Sha256::digest(slice)) != env!("COREADI_SHA256") {
-        return Err(invalid.into());
+    save(slice, dest)
+}
+
+pub(super) fn save(slice: &[u8], dest: &Path) -> io::Result<()> {
+    if slice.len() != SIZE || format!("{:x}", Sha256::digest(slice)) != env!("COREADI_SHA256") {
+        return Err(io::ErrorKind::InvalidData.into());
     }
-    let parent = dest.parent().ok_or(invalid)?;
+    write_new(slice, dest)
+}
+
+pub(super) fn write_new(bytes: &[u8], dest: &Path) -> io::Result<()> {
+    let parent = dest.parent().ok_or(io::ErrorKind::InvalidInput)?;
     fs::create_dir_all(parent)?;
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    file.write_all(slice)?;
+    file.write_all(bytes)?;
     file.persist_noclobber(dest)?;
     Ok(())
 }
 
 #[test]
 #[cfg(windows)]
+#[ignore = "Needs local Apple CoreADI"]
 fn imports_pinned_component_from_a_universal_file() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let source = dir.path().join("adid");

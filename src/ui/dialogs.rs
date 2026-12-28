@@ -32,6 +32,42 @@ fn done(label: &'static str) -> Button {
 }
 
 impl Ferry {
+    #[cfg(windows)]
+    pub(super) fn download_dialog(&self, w: &mut Window, cx: &mut Context<Self>) {
+        let title = self.t("Download CoreADI?", "Скачать CoreADI?");
+        let text = self.t(
+            "Ferry needs this Apple component to sign in. Download it once from sharebin.eu (3.5 MB)? This third-party site sees your IP address. Ferry sends no account or device details and checks the file before use.",
+            "Для входа нужен компонент Apple. Скачать его один раз с sharebin.eu (3,5 МБ)? Сторонний сайт увидит ваш IP-адрес. Ferry не отправляет ему данные аккаунта или телефона и проверит файл перед запуском.",
+        );
+        let ok = self.t("Download", "Скачать");
+        let cancel = self.t("Cancel", "Отмена");
+        let view = cx.entity();
+        w.open_alert_dialog(cx, move |dialog, _, _| {
+            let approve = view.clone();
+            let dismiss = view.clone();
+            dialog
+                .confirm()
+                .centered()
+                .px_6()
+                .py_5()
+                .title(title)
+                .description(text)
+                .button_props(
+                    DialogButtonProps::default()
+                        .ok_text(ok)
+                        .cancel_text(cancel)
+                        .ok_variant(ButtonVariant::Secondary),
+                )
+                .on_ok(move |_, _, cx| {
+                    if let Some(send) = approve.update(cx, |v, _| v.download.take()) {
+                        let _ = send.send(());
+                    }
+                    true
+                })
+                .on_close(move |_, _, cx| dismiss.update(cx, |v, _| v.download = None))
+        });
+    }
+
     pub(super) fn answer(&mut self, submit: bool, w: &mut Window, cx: &mut Context<Self>) -> bool {
         let value = if submit {
             self.code.read(cx).value().to_string()

@@ -9,6 +9,8 @@ mod messages;
 mod profile;
 mod ui;
 mod vault;
+#[cfg(windows)]
+mod windows_runtime;
 use isideload::{
     anisette::remote_v3::RemoteV3AnisetteProvider,
     auth::apple_account::{
@@ -45,7 +47,8 @@ type ResultUi<T> = Result<T, &'static str>;
 type Session = (String, AppToken, String);
 const SAVE: &str = "Не удалось прочитать или обновить защищённые данные.";
 #[cfg(windows)]
-const LOCAL: &str = "A12 · Не удалось запустить локальный Anisette. Проверьте anisette-server.exe и CoreADI-26.x86_64 рядом с Ferry.exe.";
+const LOCAL: &str =
+    "A12 · Не удалось запустить Anisette. Проверьте разрешения Windows на запуск приложения.";
 #[cfg(target_os = "macos")]
 const LOCAL: &str = "Не удалось запустить Anisette. Проверьте CoreADI-26.x86_64 в ~/Library/Application Support/Ferry.";
 const DEVICE: &str =
@@ -199,29 +202,43 @@ async fn browse() -> Option<PathBuf> {
         .await
         .map(|p| p.path().to_owned())
 }
-async fn local_helper() -> ResultUi<(tokio::process::Child, String)> {
+async fn local_helper(_app: Option<&App>) -> ResultUi<(tokio::process::Child, String)> {
+    #[cfg(windows)]
+    let (exe, adi) = {
+        let cache = desktop::local_data()
+            .map_err(|_| LOCAL)?
+            .join(ID)
+            .join("runtime");
+        windows_runtime::prepare(&runtime_dir()?, &cache, _app.map(|a| &a.events)).await?
+    };
+    #[cfg(target_os = "macos")]
+    let (exe, adi) = (
+        runtime_dir()?.join("anisette-server"),
+        desktop::local_data()
+            .map_err(|_| LOCAL)?
+            .join("Ferry/CoreADI-26.x86_64"),
+    );
+    start_helper(&exe, &adi).await
+}
+
+fn runtime_dir() -> ResultUi<PathBuf> {
+    #[cfg(any(debug_assertions, test))]
+    return Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".."));
+    #[cfg(not(any(debug_assertions, test)))]
+    std::env::current_exe()
+        .map_err(|_| LOCAL)?
+        .parent()
+        .map(PathBuf::from)
+        .ok_or(LOCAL)
+}
+
+async fn start_helper(
+    exe: &std::path::Path,
+    adi: &std::path::Path,
+) -> ResultUi<(tokio::process::Child, String)> {
     use sha2::{Digest, Sha256};
     #[cfg(windows)]
     use std::os::windows::fs::OpenOptionsExt;
-    #[cfg(any(debug_assertions, test))]
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    #[cfg(not(any(debug_assertions, test)))]
-    let dir = std::env::current_exe()
-        .map_err(|_| LOCAL)?
-        .parent()
-        .ok_or(LOCAL)?
-        .to_owned();
-    let exe = dir.join(if cfg!(windows) {
-        "anisette-server.exe"
-    } else {
-        "anisette-server"
-    });
-    #[cfg(windows)]
-    let adi = dir.join("CoreADI-26.x86_64");
-    #[cfg(target_os = "macos")]
-    let adi = desktop::local_data()
-        .map_err(|_| LOCAL)?
-        .join("Ferry/CoreADI-26.x86_64");
     let verify = |path: &std::path::Path,
                   expected: &str,
                   changed: &'static str|
@@ -238,13 +255,14 @@ async fn local_helper() -> ResultUi<(tokio::process::Child, String)> {
         Ok(file)
     };
     let _exe_lock = verify(
-        &exe,
+        exe,
         env!("HELPER_SHA256"),
         "A13 · Изменился файл Anisette. Запуск отменён.",
     )?;
-    coreadi::prepare(&adi).map_err(|_| LOCAL)?;
+    #[cfg(target_os = "macos")]
+    coreadi::prepare(adi).map_err(|_| LOCAL)?;
     let _adi_lock = verify(
-        &adi,
+        adi,
         env!("COREADI_SHA256"),
         "A14 · Изменился файл CoreADI-26.x86_64. Запуск отменён.",
     )?;
@@ -261,7 +279,7 @@ async fn local_helper() -> ResultUi<(tokio::process::Child, String)> {
             "--binary",
         ])
         .arg(adi)
-        .current_dir(dir)
+        .current_dir(exe.parent().ok_or(LOCAL)?)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -285,9 +303,9 @@ async fn local_helper() -> ResultUi<(tokio::process::Child, String)> {
 }
 
 #[tokio::test]
-#[cfg_attr(target_os = "macos", ignore = "Needs local Apple CoreADI")]
+#[ignore = "Needs local Apple CoreADI"]
 async fn helper_listens_locally_without_login() {
-    let (mut child, url) = local_helper().await.expect("verified helper starts");
+    let (mut child, url) = local_helper(None).await.expect("verified helper starts");
     assert!(url.starts_with("http://127.0.0.1:"));
     let client = reqwest::Client::builder()
         .no_proxy()
@@ -484,7 +502,7 @@ async fn run(
         return Err(LOGIN.into());
     }
     status("Запуск локального Anisette…");
-    let (_worker, url) = local_helper().await?;
+    let (_worker, url) = local_helper(Some(state)).await?;
     // Windows and macOS ADI snapshots are incompatible.
     let anisette = local_provider(&url, Vault(state.vault.0.join("adi-macos")))?;
     status("Подключение к Apple…");

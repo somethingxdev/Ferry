@@ -18,12 +18,17 @@ Ferry signs an IPA on your computer, installs it on your iPhone and keeps track 
 
 Compare your ZIP's SHA-256 with the [release notes](https://github.com/somethingxdev/Ferry/releases/tag/v0.1.0) using `Get-FileHash` on Windows or `shasum -a 256` on macOS.
 
-- **Windows:** Extract the entire ZIP into a writable folder. Keep `anisette-server.exe` beside `Ferry.exe`. The executables are unsigned.
+- **Windows 0.1.1 (local build):** Open `Ferry.exe`. It contains the separate Anisette helper, which Ferry starts in the background when needed. The Windows build is unsigned.
+- **Windows 0.1.0 (published ZIP):** Extract the whole ZIP. Keep `anisette-server.exe` and the Apple component beside `Ferry.exe`.
 - **Mac:** Extract the ZIP and move `Ferry.app` to Applications. This build is ad hoc signed and has no Apple notarization. If macOS cannot verify the developer, read [Apple's instructions](https://support.apple.com/102445). Stop if macOS reports damage or malware. No system-wide security changes are necessary.
 
 ### CoreADI setup
 
-At sign-in Ferry looks for `CoreADI-26.x86_64`. If absent, it imports the Intel slice of a local `adid` file after checking its SHA-256. It never downloads this component or overwrites an existing copy.
+**Windows 0.1.1:** Ferry checks its cache, then looks beside `Ferry.exe` for `CoreADI-26.x86_64` or `adid`. If missing, a manual install or renewal asks permission to download 3.5 MiB from [the third-party mirror used by Anisette](https://github.com/fdkevin0/anisette-server-rs/blob/f79e7f43e3bdc27815588d760df126802adbd799/assets/README.md#macos-coreadi-26x86_64). The site `sharebin.eu` sees your IP address. Ferry sends no sign-in, device or IPA data to it. Declining stops the operation before sign-in. Background renewal never approves a download.
+
+Ferry checks the size and pinned SHA-256 before saving CoreADI under `%LOCALAPPDATA%\local.myloader.desktop\runtime`. It checks both the helper and CoreADI before launch. The cache is separate from the account vault. To reset it, quit Ferry and rename the `runtime` folder.
+
+**Manual setup (required on Windows 0.1.0 and on Macs without a matching system file):** Ferry can import the Intel slice from a local `adid` file. Existing copies are never overwritten.
 
 | Platform | Where to put `adid` or `CoreADI-26.x86_64` |
 | --- | --- |
@@ -60,7 +65,7 @@ The Windows development build renewed one profile over USB without reinstalling 
 
 Use Git and rustup with the pinned [Rust toolchain](rust-toolchain.toml). Run commands from the repository root.
 
-**Windows** — Install Visual Studio C++ Build Tools, Windows SDK, Clang, CMake and Ninja. Place `CoreADI-26.x86_64` in the parent directory. Run `.\build.ps1` in PowerShell. It writes `Ferry.exe` and the helper to that directory. [Detailed instructions](WINDOWS.ru.md#повторная-сборка).
+**Windows** — Install Visual Studio C++ Build Tools, Windows SDK, Clang, CMake and Ninja. Run `.\build.ps1` in PowerShell. It builds the helper and embeds it in `..\Ferry.exe`. CoreADI is not needed to compile. [Detailed instructions](WINDOWS.ru.md#повторная-сборка).
 
 **macOS** — Install Xcode with the Metal toolchain, CMake and Ninja. Run `bash build-macos.sh` on Apple Silicon. The script builds the helper, runs tests and packages an ad hoc signed app in `dist/Ferry-0.1.0-macOS-arm64.zip`.
 
